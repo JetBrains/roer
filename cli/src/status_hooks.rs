@@ -372,7 +372,8 @@ fn resolve(base: &str, path: &str) -> Option<String> {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
         _ => path.to_string(),
     };
-    if std::path::Path::new(&path).is_absolute() {
+    // From the root of a drive, on Windows, is not relative either.
+    if path.starts_with(['/', '\\']) || std::path::Path::new(&path).is_absolute() {
         Some(path)
     } else if base.is_empty() {
         None
