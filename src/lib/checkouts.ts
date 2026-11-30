@@ -21,6 +21,11 @@ export interface TreeProject<T> {
 /** Whether `cwd` is `path` or somewhere under it. */
 export const within = (cwd: string, path: string) => cwd === path || cwd.startsWith(`${path.replace(/\/+$/, "")}/`);
 
+/** Where a session works, which places it under a checkout: the worktree its
+ * agent made and works in, though its process stays where it started, else
+ * its own folder. */
+export const workdirOf = (session: { cwd: string; worksIn?: string }) => session.worksIn || session.cwd;
+
 /** A checkout git has not described, only named: the main one first. */
 const bareCheckout = (path: string, main: boolean): Worktree => ({
   path,

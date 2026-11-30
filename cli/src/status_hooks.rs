@@ -308,6 +308,311 @@ pub fn asks(input: &Value) -> Option<String> {
     }
 }
 
+/// A folder or file a tool call works in. `sure` where the call says so
+/// outright, a file it edits or a folder it goes to with `cd` or `git -C`:
+/// only such a place can say the agent is back in the session's own
+/// checkout. One it only writes to with `>` or `tee`, a worktree it makes,
+/// or the agent's own directory can take the session to another worktree,
+/// never back: a word in a string can look like any of them.
+#[derive(Debug, PartialEq)]
+pub struct Place {
+    pub path: String,
+    pub sure: bool,
+}
+
+/// Where a tool call works, before it runs or after (after it, a worktree
+/// it just made is there to be told from any other folder), in the order
+/// written, each path absolute with `~` expanded. An agent that makes a
+/// worktree of its own works there by these paths while its process stays
+/// where it started. Reading a file says nothing: it may only be looking. A
+/// shell command's own directory, the hook's `cwd`, comes last: it follows
+/// the agent's `cd`s only inside the project. None for any other hook.
+pub fn places(input: &Value) -> Vec<Place> {
+    if !matches!(input.get("hook_event_name").and_then(Value::as_str), Some("PreToolUse" | "PostToolUse")) {
+        return Vec::new();
+    }
+    let cwd = input.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    let tool_input = input.get("tool_input");
+    let mut found = Vec::new();
+    let tool = input.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+    if matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit") {
+        for key in ["file_path", "notebook_path"] {
+            if let Some(path) = tool_input.and_then(|i| i.get(key)).and_then(Value::as_str).and_then(|path| resolve(cwd, path)) {
+                found.push(Place { path, sure: true });
+            }
+        }
+    }
+    let command = match tool_input.and_then(|i| i.get("command")) {
+        Some(Value::String(text)) => Some(text.clone()),
+        // A shell's own line (`bash -lc "<script>"`) is the script.
+        Some(Value::Array(words)) => {
+            let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+            Some(match words[..] {
+                [.., flag, script] if flag.starts_with('-') && flag.ends_with('c') => script.to_string(),
+                _ => words.join(" "),
+            })
+        }
+        _ => None,
+    };
+    if let Some(command) = command {
+        found.extend(command_places(&command, cwd));
+        if !cwd.is_empty() {
+            found.push(Place { path: cwd.to_string(), sure: false });
+        }
+    }
+    found
+}
+
+/// `path` as an absolute one, from `base` when it is relative; `~` is home.
+fn resolve(base: &str, path: &str) -> Option<String> {
+    if path.is_empty() {
+        return None;
+    }
+    let path = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", std::env::var("HOME").unwrap_or_default()),
+        _ => path.to_string(),
+    };
+    if std::path::Path::new(&path).is_absolute() {
+        Some(path)
+    } else if base.is_empty() {
+        None
+    } else {
+        Some(format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches("./")))
+    }
+}
+
+/// One piece of a shell command: a word with its quotes taken off, an
+/// operator that ends a command, or a redirect of its output (`>`, `>>`,
+/// `&>`, `1>`), whose file is the next word.
+#[derive(Debug, PartialEq)]
+enum Token {
+    Word(String),
+    End,
+    Output,
+    /// A redirect whose next word is not a file written: input, a
+    /// duplicated descriptor (`2>&1`), standard error's own file.
+    Other,
+}
+
+/// `command` in tokens, as a shell reads it, enough for the paths agents
+/// write: quotes and backslashes, the operators, the redirects. A heredoc's
+/// body is left out, since it is text, not commands.
+fn tokens(command: &str) -> Vec<Token> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut heredocs: Vec<String> = Vec::new();
+    let mut chars = command.chars().peekable();
+    let end_word = |out: &mut Vec<Token>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            out.push(Token::Word(std::mem::take(word)));
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                in_word = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' => word.extend(chars.next()),
+                        _ => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                if let Some(next) = chars.next().filter(|next| *next != '\n') {
+                    word.push(next);
+                }
+            }
+            '\n' => {
+                end_word(&mut out, &mut word, &mut in_word);
+                out.push(Token::End);
+                // A heredoc's body runs to the line that is its delimiter.
+                for delimiter in std::mem::take(&mut heredocs) {
+                    let mut line = String::new();
+                    for b in chars.by_ref() {
+                        if b == '\n' {
+                            if line.trim() == delimiter {
+                                break;
+                            }
+                            line.clear();
+                        } else {
+                            line.push(b);
+                        }
+                    }
+                }
+            }
+            ';' | '|' | '(' | ')' => {
+                end_word(&mut out, &mut word, &mut in_word);
+                out.push(Token::End);
+            }
+            '&' => {
+                end_word(&mut out, &mut word, &mut in_word);
+                if chars.peek() == Some(&'>') {
+                    chars.next();
+                    if chars.peek() == Some(&'>') {
+                        chars.next();
+                    }
+                    out.push(Token::Output);
+                } else {
+                    out.push(Token::End);
+                }
+            }
+            '>' => {
+                // A descriptor written just before it: `2>` is standard error.
+                let fd = if in_word && !word.is_empty() && word.chars().all(|d| d.is_ascii_digit()) {
+                    in_word = false;
+                    Some(std::mem::take(&mut word))
+                } else {
+                    end_word(&mut out, &mut word, &mut in_word);
+                    None
+                };
+                if chars.peek() == Some(&'>') {
+                    chars.next();
+                }
+                if chars.peek() == Some(&'&') {
+                    chars.next();
+                    out.push(Token::Other);
+                } else if fd.as_deref().is_none_or(|fd| fd == "1") {
+                    out.push(Token::Output);
+                } else {
+                    out.push(Token::Other);
+                }
+            }
+            '<' => {
+                end_word(&mut out, &mut word, &mut in_word);
+                if chars.peek() == Some(&'<') {
+                    chars.next();
+                    if chars.peek() == Some(&'<') {
+                        // A here-string: its word is text.
+                        chars.next();
+                        out.push(Token::Other);
+                        continue;
+                    }
+                    if chars.peek() == Some(&'-') {
+                        chars.next();
+                    }
+                    while chars.peek().is_some_and(|b| *b == ' ' || *b == '\t') {
+                        chars.next();
+                    }
+                    let mut delimiter = String::new();
+                    while let Some(&d) = chars.peek() {
+                        if d.is_whitespace() || matches!(d, ';' | '|' | '&' | '>' | '<' | ')') {
+                            break;
+                        }
+                        chars.next();
+                        if d != '\'' && d != '"' {
+                            delimiter.push(d);
+                        }
+                    }
+                    heredocs.push(delimiter);
+                } else {
+                    out.push(Token::Other);
+                }
+            }
+            c if c.is_whitespace() => end_word(&mut out, &mut word, &mut in_word),
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    end_word(&mut out, &mut word, &mut in_word);
+    out
+}
+
+/// Where a shell command run in `cwd` works, in the order written: each
+/// `cd <dir>` that starts one of its commands and each `git -C <dir>`
+/// (sure), the folder of a `git worktree add`, and each file it writes with
+/// `>`, `>>` or `tee` (not). A relative path is from where the command has
+/// gone by then: `cd /repo && git worktree add ../wt` makes `/repo/../wt`.
+fn command_places(command: &str, cwd: &str) -> Vec<Place> {
+    let tokens = tokens(command);
+    let mut found = Vec::new();
+    let mut here = cwd.to_string();
+    let push = |found: &mut Vec<Place>, base: &str, path: &str, sure: bool| {
+        if path.starts_with("/dev/") {
+            return;
+        }
+        if let Some(path) = resolve(base, path) {
+            found.push(Place { path, sure });
+        }
+    };
+    for command in tokens.split(|token| *token == Token::End) {
+        let mut words: Vec<&str> = Vec::new();
+        let mut redirect = None;
+        for token in command {
+            match token {
+                Token::Word(word) => match redirect.take() {
+                    Some(true) => push(&mut found, &here, word, false),
+                    Some(false) => {}
+                    None => words.push(word),
+                },
+                Token::Output => redirect = Some(true),
+                Token::Other => redirect = Some(false),
+                Token::End => {}
+            }
+        }
+        match words[..] {
+            ["cd", dir, ..] if dir != "-" => {
+                if let Some(to) = resolve(&here, dir) {
+                    found.push(Place { path: to.clone(), sure: true });
+                    here = to;
+                }
+                continue;
+            }
+            ["tee", ref args @ ..] => {
+                for file in args.iter().filter(|arg| !arg.starts_with('-')) {
+                    push(&mut found, &here, file, false);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let Some(at) = words.iter().position(|word| *word == "git") else { continue };
+        let mut git_here = here.clone();
+        let mut rest = words[at + 1..].iter();
+        while let Some(word) = rest.next() {
+            match *word {
+                "-C" => {
+                    if let Some(dir) = rest.next().and_then(|dir| resolve(&git_here, dir)) {
+                        found.push(Place { path: dir.clone(), sure: true });
+                        git_here = dir;
+                    }
+                }
+                "worktree" => {
+                    if rest.next() == Some(&"add") {
+                        while let Some(arg) = rest.next() {
+                            if matches!(*arg, "-b" | "-B" | "--reason") {
+                                rest.next();
+                            } else if !arg.starts_with('-') {
+                                push(&mut found, &git_here, arg, false);
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+                _ if word.starts_with('-') => {}
+                _ => break,
+            }
+        }
+    }
+    found
+}
+
 /// `path` from the session's directory when it is under it, which is how the
 /// person knows it; as given otherwise.
 fn relative(input: &Value, path: &str) -> String {
@@ -630,6 +935,55 @@ mod tests {
             assert!(output["additionalContext"].as_str().unwrap().ends_with(&clicks[0]));
         }
         assert_eq!(deliver("junie", &json!({ "hook_event_name": "PermissionRequest" }), &clicks), None);
+    }
+
+    #[test]
+    fn finds_where_a_tool_call_works() {
+        let call = |tool: &str, input: Value| -> Vec<(String, bool)> {
+            places(&json!({ "hook_event_name": "PreToolUse", "cwd": "/repo", "tool_name": tool, "tool_input": input }))
+                .into_iter()
+                .map(|place| (place.path, place.sure))
+                .collect()
+        };
+        let sure = |path: &str| (path.to_string(), true);
+        let maybe = |path: &str| (path.to_string(), false);
+        assert_eq!(call("Edit", json!({ "file_path": "/wt/src/a.rs" })), [sure("/wt/src/a.rs")]);
+        assert_eq!(call("Write", json!({ "file_path": "src/a.rs" })), [sure("/repo/src/a.rs")]);
+        // Reading is only looking.
+        assert!(call("Read", json!({ "file_path": "/wt/src/a.rs" })).is_empty());
+        // A shell command's own directory comes last, and is never sure.
+        assert_eq!(call("Bash", json!({ "command": "ls; cd -" })), [maybe("/repo")]);
+        assert_eq!(
+            call("Bash", json!({ "command": "git worktree add ../wt -b x && cd \"../wt\" && npm test; git -C /other status" })),
+            [maybe("/repo/../wt"), sure("/repo/../wt"), sure("/other"), maybe("/repo")]
+        );
+        // As it went in the real app: no cd into it, nothing but a redirect.
+        assert_eq!(
+            call("Bash", json!({ "command": "cd /repo && git worktree add -b wt-test ../wt && echo \"note\" > ../wt/notes.txt 2>/dev/null" })),
+            [sure("/repo"), maybe("/repo/../wt"), maybe("/repo/../wt/notes.txt"), maybe("/repo")]
+        );
+        // Relative paths go from where the command has gone by then.
+        assert_eq!(
+            call("Bash", json!({ "command": "cd /a && git -C b worktree add ../wt" })),
+            [sure("/a"), sure("/a/b"), maybe("/a/b/../wt"), maybe("/repo")]
+        );
+        assert_eq!(call("Bash", json!({ "command": "echo x >>/wt/log | tee -a /wt/b 2>&1" })), [maybe("/wt/log"), maybe("/wt/b"), maybe("/repo")]);
+        // Codex gives a command as words.
+        assert_eq!(call("shell", json!({ "command": ["bash", "-lc", "cd /wt && cargo test"] })), [sure("/wt"), maybe("/repo")]);
+        let after = json!({ "hook_event_name": "PostToolUse", "cwd": "/repo", "tool_name": "Write", "tool_input": { "file_path": "/wt/a" } });
+        assert_eq!(places(&after), [Place { path: "/wt/a".into(), sure: true }]);
+        assert!(places(&json!({ "hook_event_name": "Stop", "cwd": "/repo" })).is_empty());
+    }
+
+    #[test]
+    fn takes_no_redirect_from_a_string_or_a_heredoc() {
+        let places = |command: &str| command_places(command, "/repo").into_iter().map(|place| place.path).collect::<Vec<_>>();
+        assert!(places("echo \"a > b\" 'c >> d'").is_empty());
+        assert!(places("python3 - <<'EOF'\nif x > y:\n    print(1) > 2\nEOF\nls").is_empty());
+        assert!(places("cat <<EOF > /dev/null\n> quoted\nEOF").is_empty());
+        assert_eq!(places("cat <<EOF > out.txt\nx > y\nEOF\necho z > /wt/z"), ["/repo/out.txt", "/wt/z"]);
+        assert_eq!(places("make 2> err.log &> all.log"), ["/repo/all.log"]);
+        assert!(places("grep -c x <<< \"a > b\"").is_empty());
     }
 
     #[test]

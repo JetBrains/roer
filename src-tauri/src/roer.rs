@@ -162,6 +162,10 @@ pub struct SessionInfo {
     pub pane: String,
     pub attached: bool,
     pub cwd: String,
+    /// The worktree its agent works in: `cwd`'s, unless the agent made one
+    /// of its own and works there while its process stays in `cwd`. What
+    /// places the session under a branch.
+    pub works_in: String,
     pub command: String,
     /// The name of the agent roer started in the session, when it started
     /// one: most agents never title their pane.
@@ -311,6 +315,8 @@ struct JsonRow {
     attached: bool,
     #[serde(default)]
     cwd: String,
+    #[serde(default, rename = "worksIn")]
+    works_in: Option<String>,
     #[serde(default)]
     command: String,
     #[serde(default)]
@@ -343,6 +349,7 @@ fn parse_line(line: &str) -> Option<SessionInfo> {
             session: row.session,
             pane: row.pane,
             attached: row.attached,
+            works_in: row.works_in.filter(|dir| !dir.is_empty()).unwrap_or_else(|| row.cwd.clone()),
             cwd: row.cwd,
             command: command_name(&row.command),
             agent: row.agent,
@@ -359,12 +366,15 @@ fn parse_line(line: &str) -> Option<SessionInfo> {
     }
     // The title is free text and comes last, so it keeps any tab it contains.
     let mut f = line.splitn(8, '\t');
+    let (id, session, pane, attached) = (f.next()?, f.next()?, f.next()?, f.next()?);
+    let cwd = f.next().unwrap_or_default().to_string();
     let info = SessionInfo {
-        id: f.next()?.to_string(),
-        session: f.next()?.to_string(),
-        pane: f.next()?.to_string(),
-        attached: f.next()? == "attached",
-        cwd: f.next().unwrap_or_default().to_string(),
+        id: id.to_string(),
+        session: session.to_string(),
+        pane: pane.to_string(),
+        attached: attached == "attached",
+        works_in: cwd.clone(),
+        cwd,
         command: command_name(f.next().unwrap_or_default()),
         agent: f.next().unwrap_or_default().to_string(),
         title: f.next().unwrap_or_default().to_string(),
@@ -509,6 +519,10 @@ mod tests {
         assert_eq!(got.activity, 1_790_000_000);
         assert_eq!(got.opened, 1_790_000_100);
         assert!(got.bell);
+        // A shim too old to say where its agent works: where its pane is.
+        assert_eq!(got.works_in, "/tmp");
+        let moved = parse_line(r#"{"id":"a","session":"s","pane":"%1","attached":false,"cwd":"/repo","worksIn":"/wt"}"#).expect("row");
+        assert_eq!((moved.cwd.as_str(), moved.works_in.as_str()), ("/repo", "/wt"));
     }
 
     #[test]
