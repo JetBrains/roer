@@ -185,6 +185,7 @@ import {
 } from "./lib/pty";
 import { logLine } from "./lib/log";
 import { gitRoot } from "./lib/git";
+import { workdirOf } from "./lib/checkouts";
 import { insideRoot } from "./lib/terminalLinks";
 import { onPluginUi, reportPluginUiReceipt, type PluginUiOutcome } from "./lib/pluginUi";
 import { readLoadData, useLiveLoads } from "./generative-ui/loads";
@@ -1106,12 +1107,12 @@ export function App() {
     const rows: ChipSession[] = [];
     for (const live of browser.allSessions) {
       if (!live.id || !open.has(live.pane) || rows.some((row) => row.id === live.id)) continue;
-      const stats = browser.stats[live.cwd];
+      const stats = browser.stats[workdirOf(live)];
       rows.push({
         id: live.id,
         pane: live.pane,
         name: sessionName(live),
-        group: projectOf(live.cwd),
+        group: projectOf(workdirOf(live)),
         agent: runningAgent(live),
         branch: checkoutLabel(stats, null)?.text ?? null,
         where: live.pane === session?.pane ? "stage" : hasPane(shownSplit, sessionSide(live.pane)) ? "beside" : undefined,
@@ -2166,6 +2167,8 @@ export function App() {
             openPickAgent={browser.openPickAgent}
             handleRemoveWorktree={browser.handleRemoveWorktree}
             folderInView={browser.folderInView}
+            treePick={browser.treePick}
+            setTreePick={browser.setTreePick}
             projects={browser.projectsInView}
             onOpen={show}
             onOpenBeside={openSessionBeside}

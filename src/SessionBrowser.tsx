@@ -26,7 +26,7 @@ import type { ClaudeSession, SessionInfo } from "./lib/pty";
 import { SPLIT_PLACES, type SplitPlace } from "./lib/split";
 import type { DirStats, SessionBrowserState } from "./lib/useSessionBrowser";
 import type { Workspace } from "./lib/workspaces";
-import { buildTree, checkoutName, folderLabel } from "./lib/checkouts";
+import { buildTree, checkoutName, folderLabel, workdirOf } from "./lib/checkouts";
 import { Conversations } from "./Conversations";
 import { useFolded } from "./lib/folded";
 
@@ -308,7 +308,7 @@ function sessionSections(
   waiting: ReadonlySet<string>,
   folder?: string,
 ): Section[] {
-  const tree = buildTree(projects, worktrees, repos, entries, (entry) => entry.session.cwd, (list) => byRank(list, waiting), folder);
+  const tree = buildTree(projects, worktrees, repos, entries, (entry) => workdirOf(entry.session), (list) => byRank(list, waiting), folder);
   // Every Project in view has its group, running anything or not: the list
   // is the Workspace's Projects, with what runs in each under it.
   const sections: Section[] = tree.projects
@@ -341,7 +341,7 @@ function sessionSections(
 
   const loose = new Map<string, SessionEntry[]>();
   for (const entry of tree.elsewhere) {
-    const root = roots[entry.session.cwd] ?? entry.session.cwd;
+    const root = roots[workdirOf(entry.session)] ?? workdirOf(entry.session);
     loose.set(root, [...(loose.get(root) ?? []), entry]);
   }
   const labels = distinctLabels([...loose.keys()]);
@@ -767,8 +767,8 @@ export function SessionBrowser({
                           <LiveName session={entry.session} />
                           <RowMeta
                             session={entry.session}
-                            stats={stats[entry.session.cwd]}
-                            worktree={worktreeName(repos[entry.session.cwd])}
+                            stats={stats[workdirOf(entry.session)]}
+                            worktree={worktreeName(repos[workdirOf(entry.session)])}
                           />
                           {entry.session.pane === activePane ? null : isWorking(entry.session) ? (
                             <span className="badge working">working</span>

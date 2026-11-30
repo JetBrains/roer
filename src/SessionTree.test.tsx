@@ -194,9 +194,43 @@ function Harness({ onOpen, token = "none" }: { onOpen: (request: OpenRequest) =>
       openPickAgent={browser.openPickAgent}
       handleRemoveWorktree={browser.handleRemoveWorktree}
       folderInView={browser.folderInView}
+      treePick={browser.treePick}
+      setTreePick={browser.setTreePick}
       projects={browser.projectsInView}
       onOpen={onOpen}
     />
+  );
+}
+
+/** The tree with where a plain New session would start beside it. */
+function WithNewSession({ onOpen }: { onOpen: (request: OpenRequest) => void }) {
+  const browser = useSessionBrowser({ token: "none", onOpen });
+  return (
+    <>
+      <output aria-label="New session starts in">{browser.newSessionCwd()}</output>
+      <SessionTree
+        status={browser.status}
+        workspaces={browser.workspaces}
+        assignments={browser.assignments}
+        handleAssign={browser.handleAssign}
+        handleEndSession={browser.handleEndSession}
+        waiting={browser.waiting}
+        repos={browser.repos}
+        stats={browser.stats}
+        visibleSessions={browser.visibleSessions}
+        activePane={browser.activePane}
+        worktrees={browser.worktrees}
+        openNewWorktree={browser.openNewWorktree}
+        openInWorktree={browser.openInWorktree}
+        openPickAgent={browser.openPickAgent}
+        handleRemoveWorktree={browser.handleRemoveWorktree}
+        folderInView={browser.folderInView}
+        treePick={browser.treePick}
+        setTreePick={browser.setTreePick}
+        projects={browser.projectsInView}
+        onOpen={onOpen}
+      />
+    </>
   );
 }
 
@@ -229,6 +263,9 @@ describe("the session tree", () => {
 
     fireEvent.click(tree.getByRole("button", { name: "Start a session in fix-login" }));
     expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ args: ["new"], cwd: linked.path }));
+    // The Project's own +: its main checkout, without asking where.
+    fireEvent.click(tree.getByRole("button", { name: "Start a session in roer" }));
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ args: ["new"], cwd: main.path }));
     // The main checkout is the Project itself: nothing to remove.
     expect(tree.queryByRole("button", { name: "Remove the worktree main" })).not.toBeInTheDocument();
   });
@@ -311,20 +348,59 @@ describe("the session tree", () => {
 
     const tree = within(await screen.findByRole("region", { name: "Running sessions" }));
     await tree.findByTitle(/^s%3 /);
+    const head = (name: string) => tree.getByRole("button", { name }).parentElement as HTMLElement;
     // A branch with nothing in it has nothing to fold.
-    expect(tree.queryByRole("button", { name: "main" })).not.toBeInTheDocument();
+    expect(within(head("main")).queryByRole("button", { name: "Fold" })).not.toBeInTheDocument();
 
-    fireEvent.click(tree.getByRole("button", { name: "fix-login" }));
+    // The name picks; the chevron folds.
+    fireEvent.click(within(head("fix-login")).getByRole("button", { name: "Fold" }));
     expect(tree.queryByTitle(/^s%3 /)).not.toBeInTheDocument();
     expect(tree.getByTitle("2 hidden")).toHaveTextContent("2");
 
-    fireEvent.click(tree.getByRole("button", { name: "roer" }));
+    fireEvent.click(within(head("roer")).getByRole("button", { name: "Fold" }));
     expect(tree.queryByText("fix-login")).not.toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem("roer:folded-tree") ?? "[]")).toEqual([
       `checkout-${linked.path}`,
       "project-p1",
     ]);
     localStorage.removeItem("roer:folded-tree");
+  });
+
+  it("starts New session in a Project or a checkout picked by its name, and lets go when picked again", async () => {
+    localStorage.removeItem("roer:folded-tree");
+    vi.mocked(listSessions).mockResolvedValue([session("%3", `${linked.path}/src`, { command: "claude" })]);
+    render(<WithNewSession onOpen={vi.fn()} />);
+    const tree = within(await screen.findByRole("region", { name: "Running sessions" }));
+    await tree.findByTitle(/^s%3 /);
+    const where = screen.getByRole("status", { name: "New session starts in" });
+
+    const roer = tree.getByRole("button", { name: "roer" });
+    fireEvent.click(roer);
+    expect(roer).toHaveAttribute("aria-pressed", "true");
+    expect(where).toHaveTextContent(project.path);
+    // Picking keeps what is folded as it was.
+    expect(tree.getByTitle(/^s%3 /)).toBeInTheDocument();
+
+    fireEvent.click(tree.getByRole("button", { name: "fix-login" }));
+    expect(roer).toHaveAttribute("aria-pressed", "false");
+    expect(where).toHaveTextContent(linked.path);
+
+    fireEvent.click(tree.getByRole("button", { name: "fix-login" }));
+    expect(tree.getByRole("button", { name: "fix-login" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("puts a session under the worktree its agent works in, though its process stays in the main checkout", async () => {
+    vi.mocked(listSessions).mockResolvedValue([
+      { ...session("%3", project.path, { command: "claude" }), worksIn: linked.path },
+      session("%4", project.path),
+    ]);
+    render(<Harness onOpen={vi.fn()} />);
+    const tree = within(await screen.findByRole("region", { name: "Running sessions" }));
+    // Under no checkout until git's list of worktrees is read.
+    await tree.findByRole("button", { name: "fix-login" });
+    const checkoutOf = async (pane: string) => (await tree.findByTitle(new RegExp(`^s${pane} `))).closest(".tree-checkout");
+    expect(within((await checkoutOf("%3")) as HTMLElement).getByRole("button", { name: "fix-login" })).toBeInTheDocument();
+    expect(within((await checkoutOf("%4")) as HTMLElement).getByRole("button", { name: "main" })).toBeInTheDocument();
   });
 
   it("names a checkout by the branch it has switched to, without the stage changing", async () => {
@@ -365,6 +441,21 @@ describe("the session tree", () => {
     expect(asked[1]).toMatch(/commits no other branch has/);
     expect(killSession).toHaveBeenCalledWith("%3");
     expect(removeWorktree).toHaveBeenCalledWith(linked.path, true);
+  });
+
+  it("says an agent working in a worktree from the main checkout keeps running when it is removed", async () => {
+    vi.mocked(uncommittedInWorktree).mockReset().mockResolvedValue([]);
+    vi.mocked(confirmAction).mockReset().mockResolvedValue(false);
+    vi.mocked(killSession).mockReset();
+    vi.mocked(listSessions).mockResolvedValue([{ ...session("%3", main.path, { command: "claude" }), worksIn: linked.path }]);
+    render(<Harness onOpen={vi.fn()} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Remove the worktree fix-login" }));
+    await waitFor(() => expect(confirmAction).toHaveBeenCalled());
+    const [asked] = vi.mocked(confirmAction).mock.calls[0];
+    expect(asked).toMatch(/The agent of a session working in it keeps running, outside it/);
+    expect(asked).not.toMatch(/running in it ends/);
+    expect(killSession).not.toHaveBeenCalled();
   });
 
   it("asks again about work written after the question, and leaves it when told to", async () => {

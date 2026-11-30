@@ -3,7 +3,7 @@ import { forYou, useThreads } from "./lib/threads";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { buildTree, checkoutName, folderLabel, type TreeCheckout, type TreeProject } from "./lib/checkouts";
+import { buildTree, checkoutName, folderLabel, workdirOf, type TreeCheckout, type TreeProject } from "./lib/checkouts";
 import { useHeldRequests } from "./lib/askAgent";
 import { useFolded } from "./lib/folded";
 import type { Repo } from "./lib/git";
@@ -78,7 +78,7 @@ export function orderTree(
   waiting: ReadonlySet<string>,
   folder?: string,
 ) {
-  const built = buildTree(projects, worktrees, repos, sessions, (session) => session.cwd, byLiveRank(waiting), folder);
+  const built = buildTree(projects, worktrees, repos, sessions, workdirOf, byLiveRank(waiting), folder);
   return { ...built, projects: built.projects.map((node) => ({ ...node, checkouts: busiestFirst(waiting)(node.checkouts) })) };
 }
 
@@ -159,6 +159,8 @@ export type SessionTreeProps = Pick<
   | "openPickAgent"
   | "handleRemoveWorktree"
   | "folderInView"
+  | "treePick"
+  | "setTreePick"
 > & {
   /** The Projects in view, whose checkouts the tree is made of. */
   projects: Project[];
@@ -196,6 +198,8 @@ export function SessionTree({
   openPickAgent,
   handleRemoveWorktree,
   folderInView,
+  treePick,
+  setTreePick,
   projects,
   onOpen,
   onOpenBeside,
@@ -269,17 +273,51 @@ export function SessionTree({
     searchRef.current?.focus();
   };
 
+  /** A Project's or a checkout's name, which picks it as where New session
+   * starts; picked again, it lets the session on the stage say that again. */
+  const pickable = (key: string, cwd: string, label: ReactNode, className: string) => {
+    const picked = treePick?.key === key;
+    return (
+      <button
+        type="button"
+        className={`tree-pick ${className}${picked ? " picked" : ""}`}
+        aria-pressed={picked}
+        title={`${shorten(cwd, home)}: ${picked ? "New session starts here" : "pick for New session"}`}
+        onClick={() => setTreePick(picked ? null : { key, cwd })}
+      >
+        <span className="fold-label">{label}</span>
+      </button>
+    );
+  };
+
   /** A fold toggle for a project or branch, and what it hides once folded:
-   * how many sessions, and whether one of them waits on you. */
-  const fold = (key: string, label: ReactNode, hidden: SessionInfo[], className: string) => {
+   * how many sessions, and whether one of them waits on you. With `pick`,
+   * the chevron alone folds and the name picks (see `pickable`). */
+  const fold = (key: string, label: ReactNode, hidden: SessionInfo[], className: string, pick?: { key: string; cwd: string }) => {
     const open = !folded.has(key);
     const waits = hidden.some((session) => waiting.has(session.pane));
+    const chevron = open ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />;
     return (
       <>
-        <button type="button" className={`fold ${className}`} aria-expanded={open} onClick={() => toggleFold(key)}>
-          {open ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
-          <span className="fold-label">{label}</span>
-        </button>
+        {pick ? (
+          <>
+            <button
+              type="button"
+              className="fold fold-chevron"
+              aria-expanded={open}
+              aria-label={open ? "Fold" : "Unfold"}
+              onClick={() => toggleFold(key)}
+            >
+              {chevron}
+            </button>
+            {pickable(pick.key, pick.cwd, label, className)}
+          </>
+        ) : (
+          <button type="button" className={`fold ${className}`} aria-expanded={open} onClick={() => toggleFold(key)}>
+            {chevron}
+            <span className="fold-label">{label}</span>
+          </button>
+        )}
         {open || hidden.length === 0 ? null : (
           <span className="fold-count" title={`${hidden.length} hidden`}>
             {hidden.length}
@@ -355,14 +393,17 @@ export function SessionTree({
   };
 
   const checkout = ({ worktree, items: sessions }: TreeCheckout<SessionInfo>, name = checkoutName(worktree)) => {
-    const changes = stats[worktree.path] ?? sessions.map((session) => stats[session.cwd]).find(Boolean);
+    const changes = stats[worktree.path] ?? sessions.map((session) => stats[workdirOf(session)]).find(Boolean);
     return (
       <li key={worktree.path} className={sessions.length === 0 ? "tree-checkout idle" : "tree-checkout"}>
         <div className="tree-checkout-head" title={shorten(worktree.path, home)}>
           {sessions.length > 0 ? (
-            fold(`checkout-${worktree.path}`, name, sessions, worktree.main ? "tree-branch" : "tree-branch linked")
+            fold(`checkout-${worktree.path}`, name, sessions, worktree.main ? "tree-branch" : "tree-branch linked", {
+              key: `checkout:${worktree.path}`,
+              cwd: worktree.path,
+            })
           ) : (
-            <span className={worktree.main ? "tree-branch unfoldable" : "tree-branch linked unfoldable"}>{name}</span>
+            pickable(`checkout:${worktree.path}`, worktree.path, name, worktree.main ? "tree-branch unfoldable" : "tree-branch linked unfoldable")
           )}
           {changes && changes.files > 0 ? (
             sessions.length > 0 && onShowChanges ? (
@@ -407,6 +448,25 @@ export function SessionTree({
     );
   };
 
+  /** A session in the Project's main checkout, on whatever branch it is on,
+   * in one press, folded or not, without scrolling past its worktrees. */
+  const projectPlus = (node: TreeProject<SessionInfo>) => {
+    const main = (node.checkouts.find((checkout) => checkout.worktree.main) ?? node.checkouts[0])?.worktree;
+    if (!main) return null;
+    const where = main.branch ? `${node.project.name} · ${main.branch}` : node.project.name;
+    return (
+      <button
+        type="button"
+        className="tree-action"
+        aria-label={`Start a session in ${node.project.name}`}
+        title={`Start a session in ${where} (with ⌥, pick the agent)`}
+        onClick={(event) => (event.altKey ? openPickAgent(main.path) : openInWorktree(main))}
+      >
+        <Plus size={12} aria-hidden="true" />
+      </button>
+    );
+  };
+
   return (
     <section className="session-tree" aria-label="Running sessions" onKeyDown={onTreeKey}>
       <h2>
@@ -440,7 +500,9 @@ export function SessionTree({
               node.project.name,
               node.checkouts.flatMap((checkout) => checkout.items),
               "tree-project-name",
+              { key: `project:${node.project.path}`, cwd: node.project.path },
             )}
+            {projectPlus(node)}
           </h3>
           {folded.has(`project-${node.project.id}`) ? null : <ul>{node.checkouts.map((each) => checkout(each))}</ul>}
         </div>

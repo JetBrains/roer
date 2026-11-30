@@ -2,6 +2,7 @@
  * Which directory a session is in, which is the question everything about a
  * repository starts from.
  */
+import { workdirOf } from "./checkouts";
 import { listSessions } from "./pty";
 
 /**
@@ -12,7 +13,10 @@ import { listSessions } from "./pty";
 export async function resolveDir(cwd?: string, pane?: string): Promise<string> {
   if (pane) {
     try {
-      const live = (await listSessions()).find((s) => s.pane === pane)?.cwd;
+      // Where its agent works, which may be a worktree it made while its
+      // process stayed where it started.
+      const found = (await listSessions()).find((s) => s.pane === pane);
+      const live = found && workdirOf(found);
       if (live) return live;
     } catch {
       /* The shim is unavailable; the opening directory is still right unless

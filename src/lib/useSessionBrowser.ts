@@ -4,7 +4,7 @@ import { logLine } from "./log";
 
 import { baseName } from "./files";
 import { gitChanges, gitCheckedOut, gitRepo, gitReposIn, gitRoot, type Repo } from "../lib/git";
-import { placesOf, type Place } from "./checkouts";
+import { placesOf, workdirOf, type Place } from "./checkouts";
 import { pickFolder } from "./folderPicker";
 import type { PickerStart } from "../NewSessionPicker";
 import {
@@ -143,6 +143,9 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
   // Each known directory's repository, which is what says a session in a
   // linked worktree is still the same project.
   const [repos, setRepos] = useState<Record<string, Repo>>({});
+  // The folders `refresh` last looked up the repositories of: a session
+  // whose agent has moved to a worktree outside them needs another.
+  const lookedUpRef = useRef<ReadonlySet<string>>(new Set());
   const [failure, setShownFailure] = useState<string | null>(null);
   // Every failure the browser shows is one a bug report wants too.
   const setFailure = useCallback((next: string | null) => {
@@ -162,6 +165,16 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
   // independent. `null` is only the Project filter's turn, or before loading.
   const [selectedWorkspaceId, setSelectedWorkspaceIdRaw] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectIdRaw] = useState<string | null>(null);
+  // A Project's or a checkout's head picked in the sidebar's tree: where a
+  // plain New session starts, over the session on the stage, until another
+  // session is opened. `key` tells a Project from its main checkout, which
+  // share a folder.
+  const [treePick, setTreePickRaw] = useState<{ key: string; cwd: string } | null>(null);
+  const treePickPane = useRef(activePane);
+  const setTreePick = useCallback((pick: { key: string; cwd: string } | null) => {
+    treePickPane.current = activePaneRef.current;
+    setTreePickRaw(pick);
+  }, []);
   // The New session picker, while it is up, and the question it opened on.
   const [picker, setPicker] = useState<PickerStart | null>(null);
   const [folderRepos, setFolderRepos] = useState<FolderRepos | null>(null);
@@ -227,6 +240,10 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
   const firstListRef = useRef(true);
   const activePaneRef = useRef(activePane);
   activePaneRef.current = activePane;
+  // Opening a session puts it in charge of where New session goes again.
+  useEffect(() => {
+    if (activePane !== treePickPane.current) setTreePickRaw(null);
+  }, [activePane]);
   const onOpenRef = useRef(onOpen);
   onOpenRef.current = onOpen;
   // Set each render, below, with what it reads: the live list's watch on a
@@ -356,7 +373,7 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
   // slowest thing a row shows.
   const [stats, setStats] = useState<Record<string, DirStats>>({});
   const refreshStats = useCallback((live: SessionInfo[]) => {
-    const cwds = [...new Set(live.map((session) => session.cwd))].filter(Boolean);
+    const cwds = [...new Set(live.map(workdirOf))].filter(Boolean);
     void Promise.all(
       cwds.map((cwd) =>
         Promise.resolve()
@@ -399,7 +416,7 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
       const past = await listPastSessions();
       const cwds = [
         ...new Set([
-          ...live.map((s) => s.cwd),
+          ...live.flatMap((s) => [s.cwd, workdirOf(s)]),
           ...past.map((p) => p.cwd),
           ...projects.map((p) => p.path),
         ]),
@@ -410,6 +427,7 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
           .catch(() => null)
           .then((repo) => [cwd, repo] as const);
       const found = new Map(await Promise.all(cwds.map(repoOf)));
+      lookedUpRef.current = new Set(cwds);
       // A conversation may have been had in any worktree of a repository
       // known here, and is looked for in all of them.
       const everywhere = [
@@ -595,6 +613,9 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
   const handleRemoveWorktree = (worktree: Worktree) => {
     const name = worktree.branch ?? worktree.commit;
     const inside = sessions.filter((session) => within(session.cwd, worktree.path));
+    // An agent that works in it from a process elsewhere keeps running, but
+    // is told about: what it writes there next has nowhere to go.
+    const working = sessions.filter((session) => !within(session.cwd, worktree.path) && within(workdirOf(session), worktree.path));
     void uncommittedInWorktree(worktree.path)
       .then(async (files) => {
         const ending =
@@ -603,10 +624,16 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
               ? " The session running in it ends."
               : ` The ${inside.length} sessions running in it end.`
             : "";
+        const agents =
+          working.length > 0
+            ? working.length === 1
+              ? " The agent of a session working in it keeps running, outside it."
+              : ` The agents of ${working.length} sessions working in it keep running, outside it.`
+            : "";
         const shown = files.slice(0, 5).join(", ");
         const more = files.length > 5 ? ` and ${files.length - 5} more` : "";
         const lost = files.length > 0 ? ` These files are not in git and are lost with it: ${shown}${more}.` : "";
-        const question = `Remove the worktree ${name}? Its folder ${shorten(worktree.path, status?.home)} is deleted.${lost}${ending}`;
+        const question = `Remove the worktree ${name}? Its folder ${shorten(worktree.path, status?.home)} is deleted.${lost}${ending}${agents}`;
         if (!(await confirmAction(question, "Remove worktree"))) return;
         for (const session of inside) await killSession(session.pane);
         // Forced once the question has named uncommitted work and been
@@ -1087,7 +1114,8 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
         .then((live) => {
           const panes = [...workingRef.current.keys()];
           const changed =
-            live.length !== panes.length || live.some((session) => !workingRef.current.has(session.pane));
+            live.length !== panes.length ||
+            live.some((session) => !workingRef.current.has(session.pane) || !lookedUpRef.current.has(workdirOf(session)));
           if (changed) {
             void refresh();
             return;
@@ -1229,7 +1257,13 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
       (projectsInView.length === 0 && !folderInView) ||
       projectsInView.some((project) => underProject(cwd, project)) ||
       (folderInView !== undefined && within(cwd, folderInView));
-    if (onStage?.cwd && inView(onStage.cwd)) return repos[onStage.cwd]?.root ?? onStage.cwd;
+    // Picked from the tree, so one of the checkouts it shows, unless the
+    // view has changed since.
+    const shown = (cwd: string) =>
+      projectsInView.some((project) => project.path === cwd || (worktrees[project.path] ?? []).some((one) => one.path === cwd));
+    if (treePick && shown(treePick.cwd)) return treePick.cwd;
+    const where = onStage && workdirOf(onStage);
+    if (where && inView(where)) return repos[where]?.root ?? where;
     if (selectedProject) return selectedProject.path;
     if (selectedWorkspaceProjects.length > 0) {
       return lastProjectAmong(selectedWorkspaceProjects) ?? selectedWorkspaceProjects[0].path;
@@ -1430,6 +1464,8 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
     selectedProjectId,
     setSelectedProjectId,
     selectedProject,
+    treePick,
+    setTreePick,
     handleCreateWorkspace,
     handleRenameWorkspace,
     handleDeleteWorkspace,

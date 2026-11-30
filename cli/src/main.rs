@@ -479,6 +479,12 @@ impl Roer {
         let target = format!("={name}:");
         self.tmux.ok(&["set-option", "-t", &target, "@roer_agent", &agent.name]);
         self.tmux.ok(&["set-option", "-t", &target, "@roer_agent_procs", &agent.procs()]);
+        // A worktree the last agent here worked in is not this one's, even
+        // when that agent ended without saying so.
+        let pane = self.tmux.read(&["display-message", "-p", "-t", &target, "#{pane_id}"]);
+        if !pane.is_empty() {
+            self.set_status_options(&pane, &[("@roer_cwd", None)]);
+        }
         self.tmux.ok(&["send-keys", "-t", &target, &command, "Enter"]);
         Ok(())
     }
@@ -515,14 +521,14 @@ impl Roer {
         let format = format!(
             "#{{@roer_id}}\t#{{session_name}}\t{}\t#{{?session_attached,attached,detached}}\t\
              #{{pane_current_path}}\t#{{pane_current_command}}\t#{{@roer_agent_procs}}\t#{{@roer_agent}}\t\
-             #{{window_activity}}\t#{{window_bell_flag}}\t#{{@roer_state}}\t#{{@roer_note}}\t#{{@roer_since}}\t#{{session_last_attached}}\t#{{pane_pid}}\t\
+             #{{window_activity}}\t#{{window_bell_flag}}\t#{{@roer_state}}\t#{{@roer_note}}\t#{{@roer_since}}\t#{{session_last_attached}}\t#{{pane_pid}}\t#{{@roer_cwd}}\t\
              #{{?#{{||:#{{==:#{{pane_title}},#{{host}}}},#{{==:#{{pane_title}},#{{host_short}}}}}},,#{{pane_title}}}}",
             self.tmux.pane_format()
         );
         let rows = self.tmux.read(&["list-panes", "-a", "-F", &format]);
         for row in rows.lines().filter(|row| !row.is_empty()) {
-            let f: Vec<&str> = row.splitn(16, '\t').collect();
-            let [id, session, pane, attached, cwd, command, procs, agent, activity, bell, state, note, since, opened, pid, title] = f[..] else {
+            let f: Vec<&str> = row.splitn(17, '\t').collect();
+            let [id, session, pane, attached, cwd, command, procs, agent, activity, bell, state, note, since, opened, pid, works_in, title] = f[..] else {
                 println!("{row}");
                 continue;
             };
@@ -535,6 +541,10 @@ impl Roer {
                     "pane": pane,
                     "attached": attached == "attached",
                     "cwd": cwd,
+                    // The worktree its agent works in, where that is not the
+                    // pane's own (see `follow_worktree`); else `cwd`. Kept
+                    // only while the agent runs and the folder is there.
+                    "worksIn": if !agent.is_empty() && !works_in.is_empty() && std::path::Path::new(works_in).is_dir() { works_in } else { cwd },
                     "command": command,
                     "agent": agent,
                     "title": title,
@@ -583,6 +593,9 @@ impl Roer {
         let note = input.as_ref().map(status_hooks::note).unwrap_or_default();
         let tool = input.as_ref().map(status_hooks::tool).unwrap_or_default();
         let Ok(pane) = self.tmux.inside_roer() else { return Ok(()) };
+        if let Some(input) = input.as_ref() {
+            self.follow_worktree(&pane, input);
+        }
         // With `--actions=<cli>`, the panel's clicks go to the agent as this
         // hook's output, taken only by a hook that can deliver them. A turn
         // they keep going is still at work, not done.
@@ -604,7 +617,7 @@ impl Roer {
             }
         }
         if state == "clear" {
-            let unset = ["@roer_state", "@roer_note", "@roer_tool", "@roer_since"].map(|option| (option, None));
+            let unset = ["@roer_state", "@roer_note", "@roer_tool", "@roer_since", "@roer_cwd"].map(|option| (option, None));
             self.set_status_options(&pane, &unset);
             return Ok(());
         }
@@ -667,6 +680,65 @@ impl Roer {
         }
         self.set_status_options(&pane, &set);
         Ok(())
+    }
+
+    /// Keeps on the pane, as `@roer_cwd`, the worktree its agent works in
+    /// when that is another worktree of the repository the pane is in: an
+    /// agent that makes one of its own edits and runs commands there while
+    /// its process, and so the pane, stays where it started. Another
+    /// worktree named anywhere in a call wins, the last named of them: `cd
+    /// <repo> && git worktree add ../wt && echo > ../wt/notes` works in
+    /// ../wt. Only a place the call is sure of (`status_hooks::Place`) in
+    /// the pane's own checkout unsets it. Paths in another repository, or in
+    /// none, say nothing. A call that names no place reads nothing, and git
+    /// runs only for a place outside the worktree already kept.
+    fn follow_worktree(&self, pane: &str, input: &Value) {
+        let places = status_hooks::places(input);
+        if places.is_empty() {
+            return;
+        }
+        let now = self.tmux.read(&["display-message", "-p", "-t", pane, "#{pane_current_path}\t#{@roer_cwd}"]);
+        let (home, kept) = now.split_once('\t').unwrap_or((now.as_str(), ""));
+        // As the file system has them: on macOS the agent may say /tmp where
+        // tmux says /private/tmp.
+        let home = canonical(home);
+        let kept = if kept.is_empty() { None } else { Some(canonical(kept)) };
+        let kept_text = kept.as_ref().map(|dir| dir.to_string_lossy().to_string()).unwrap_or_default();
+        let mut repo = None;
+        let (mut other, mut back) = (None, false);
+        for place in places {
+            let path = canonical(&place.path);
+            if kept.as_ref().is_some_and(|kept| path.starts_with(kept)) {
+                other = Some(kept_text.clone());
+                continue;
+            }
+            // Where a place not sure of could only say the agent is home,
+            // it says nothing: no need to ask git.
+            if !place.sure && path.starts_with(&home) {
+                continue;
+            }
+            let Some(found) = worktree_of(&path) else { continue };
+            if repo.is_none() {
+                repo = Some(worktree_of(&home));
+            }
+            let Some(Some(own)) = &repo else { return };
+            if found.1 != own.1 {
+                continue;
+            }
+            if found.0 != own.0 {
+                other = Some(found.0);
+            } else if place.sure {
+                back = true;
+            }
+        }
+        let to = match &other {
+            Some(dir) => Some(dir.as_str()),
+            None if back => None,
+            None => return,
+        };
+        if to.unwrap_or_default() != kept_text {
+            self.set_status_options(pane, &[("@roer_cwd", to)]);
+        }
     }
 
     /// Sets what `status` keeps about a pane, or with `None` unsets it, in
@@ -1147,6 +1219,40 @@ impl Roer {
             .filter(|root| !root.is_empty())
             .unwrap_or_else(|| self.cwd.clone())
     }
+}
+
+/// The worktree `path` is in and its repository's shared git directory, both
+/// absolute, from the nearest folder of it that exists (a file about to be
+/// written may not yet); `None` outside a repository.
+fn worktree_of(path: &std::path::Path) -> Option<(String, String)> {
+    let dir = path.ancestors().find(|dir| dir.is_dir())?;
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines().map(str::trim);
+    let (top, common) = (lines.next()?, lines.next()?);
+    (!top.is_empty() && !common.is_empty()).then(|| (top.to_string(), common.to_string()))
+}
+
+/// `path` with its symlinks resolved, as far as it exists: a file about to
+/// be written keeps the rest of its path as given.
+fn canonical(path: &str) -> PathBuf {
+    let path = std::path::Path::new(path);
+    for dir in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            return match path.strip_prefix(dir) {
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
+            };
+        }
+    }
+    path.to_path_buf()
 }
 
 /// A value as one tmux argument that is only a value: tmux takes an argument

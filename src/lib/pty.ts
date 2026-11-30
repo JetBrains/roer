@@ -15,7 +15,12 @@ export interface SessionInfo {
   session: string;
   pane: string;
   attached: boolean;
+  /** Where the pane's process runs: what to attach or start beside it in. */
   cwd: string;
+  /** The worktree its agent works in: `cwd`'s, unless it made one of its own
+   * and works there while its process stays in `cwd`. What places it under
+   * a branch; missing from a shim too old to say. */
+  worksIn?: string;
   command: string;
   /** The name of the agent roer started in the session, if it started one. */
   agent?: string;
