@@ -14,6 +14,12 @@ mkdir -p "$dest"
 curl -fsSL --retry 3 -o "$dest/$zip" \
     "https://github.com/psmux/psmux/releases/download/v${PSMUX_VERSION}/${zip}"
 echo "${PSMUX_SHA256}  $dest/$zip" | sha256sum -c -
-unzip -q -o "$dest/$zip" psmux.exe LICENSE -d "$dest"
-rm "$dest/$zip"
+# Windows runner images have stopped shipping unzip with Git Bash, so the zip
+# goes through PowerShell, which every Windows runner has.
+unpacked="$dest/psmux-unpacked"
+rm -rf "$unpacked"
+powershell.exe -NoProfile -NonInteractive -Command \
+    "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$(cygpath -w "$dest/$zip")' -DestinationPath '$(cygpath -w "$unpacked")' -Force"
+cp "$unpacked/psmux.exe" "$unpacked/LICENSE" "$dest/"
+rm -rf "$unpacked" "$dest/$zip"
 "$dest/psmux.exe" -V
