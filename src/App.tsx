@@ -52,6 +52,7 @@ import { NewSessionButton } from "./NewSessionButton";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { FirstProject } from "./FirstProject";
 import { FolderReposDialog } from "./FolderReposDialog";
+import { WorktreeCleanup } from "./WorktreeCleanup";
 import { NewSessionPicker } from "./NewSessionPicker";
 import { SessionTree } from "./SessionTree";
 import {
@@ -2209,6 +2210,7 @@ export function App() {
             openInWorktree={browser.openInWorktree}
             openPickAgent={browser.openPickAgent}
             handleRemoveWorktree={browser.handleRemoveWorktree}
+            openCleanup={browser.openCleanup}
             folderInView={browser.folderInView}
             treePick={browser.treePick}
             setTreePick={browser.setTreePick}
@@ -2707,6 +2709,18 @@ export function App() {
           />
         ) : null}
 
+        {browser.cleanup ? (
+          <WorktreeCleanup
+            projectPath={browser.cleanup}
+            projectName={browser.projects.find((project) => project.path === browser.cleanup)?.name ?? browser.cleanup}
+            worktrees={browser.worktrees[browser.cleanup] ?? []}
+            sessionsIn={browser.sessionsIn}
+            home={browser.status?.home}
+            onRemove={(worktree, dropBranch) => browser.removeForCleanup(browser.cleanup!, worktree, dropBranch)}
+            onDone={browser.finishCleanup}
+            onClose={browser.closeCleanup}
+          />
+        ) : null}
         {browser.folderRepos ? (
           <FolderReposDialog
             asked={browser.folderRepos}

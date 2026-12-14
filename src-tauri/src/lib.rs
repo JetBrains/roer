@@ -132,6 +132,8 @@ pub fn run() {
             worktrees::worktree_remove,
             worktrees::worktree_uncommitted,
             worktrees::worktree_delete_branch,
+            worktrees::worktree_states,
+            worktrees::worktree_forget,
             workspaces::workspace_assign,
             workspaces::workspace_unassign,
             plugin_ui::report_plugin_ui_action,

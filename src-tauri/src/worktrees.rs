@@ -519,22 +519,141 @@ fn remove(main: &str, root: &str, force: bool) -> Result<Removal, String> {
             return Ok(Removal::Dirty { files });
         }
     }
-    let branch = list(main)?.into_iter().find(|w| w.path == root).and_then(|w| w.branch.zip(w.base)).map(|(b, _)| b);
+    let made = list(main)?.into_iter().find(|w| w.path == root).and_then(|w| w.branch.zip(w.base));
     let mut args = vec!["worktree", "remove"];
     if force {
         args.push("--force");
     }
     args.push(root);
     git(main, &args)?;
-    let Some(branch) = branch else {
+    let Some((branch, base)) = made else {
         return Ok(Removal::Removed { deleted_branch: None, unmerged_branch: None });
     };
     // `-d` refuses a branch whose commits are on nothing else, which is the
-    // one case worth asking about.
-    Ok(match git(main, &["branch", "--quiet", "-d", &branch]) {
-        Ok(_) => Removal::Removed { deleted_branch: Some(branch), unmerged_branch: None },
-        Err(_) => Removal::Removed { deleted_branch: None, unmerged_branch: Some(branch) },
+    // one case worth asking about. Except when each of them is on its base
+    // by content, as a rebase merge lands them under new ids: `-d` goes by
+    // ids, but nothing would be lost.
+    let landed = || {
+        git::base_ref(main, &base)
+            .or_else(|| git::default_base(main))
+            .is_some_and(|target| measure(main, &branch, &target).1)
+    };
+    let deleted = git(main, &["branch", "--quiet", "-d", &branch]).is_ok()
+        || (landed() && git(main, &["branch", "--quiet", "-D", &branch]).is_ok());
+    Ok(if deleted {
+        Removal::Removed { deleted_branch: Some(branch), unmerged_branch: None }
+    } else {
+        Removal::Removed { deleted_branch: None, unmerged_branch: Some(branch) }
     })
+}
+
+/// What a cleanup needs to know of a linked worktree to say whether it can
+/// go: how long it has sat, what is in it that git has not got, and
+/// whether its branch's commits are anywhere else.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeState {
+    pub path: String,
+    /// When its checked-out commit was made, in seconds since the epoch; 0
+    /// when that cannot be read.
+    pub last_commit: i64,
+    /// Its uncommitted and untracked files, ignored ones not counted: a
+    /// `node_modules` is no work of anyone's. 0 when its folder is missing.
+    pub changed: usize,
+    /// What its branch is measured against: the base Roer recorded, else
+    /// the repository's default branch, origin's copy first. `None` when
+    /// there is neither.
+    pub target: Option<String>,
+    /// Commits it has that `target` has not, by id.
+    pub ahead: u32,
+    /// Nothing it has is missing from `target`: no commits of its own, or
+    /// each one there by content too, as a rebase merge leaves them.
+    pub merged: bool,
+    /// Its branch tracked a remote branch that has since gone, which is
+    /// what a merged and deleted pull request leaves, squashed ones too.
+    pub upstream_gone: bool,
+}
+
+/// The state of every linked worktree of the repository `cwd` is in, in
+/// git's order. Read on asking, for a cleanup; the list itself is
+/// [`worktree_list`], which is polled and must stay cheap.
+#[tauri::command(async)]
+pub fn worktree_states(cwd: String) -> Result<Vec<WorktreeState>, String> {
+    let repo = git::repo(&cwd)?;
+    states(&repo.main)
+}
+
+fn states(main: &str) -> Result<Vec<WorktreeState>, String> {
+    let fallback = git::default_base(main);
+    let tracks = git(main, &["for-each-ref", "refs/heads", "--format=%(refname:short)%00%(upstream:track)"]).unwrap_or_default();
+    let gone: std::collections::HashSet<&str> = tracks
+        .lines()
+        .filter_map(|line| line.split_once('\0'))
+        .filter(|(_, track)| track.contains("gone"))
+        .map(|(name, _)| name)
+        .collect();
+    Ok(list(main)?
+        .into_iter()
+        .filter(|worktree| !worktree.main)
+        .map(|worktree| {
+            let head = worktree.branch.clone().unwrap_or_else(|| worktree.commit.clone());
+            let last_commit = git(main, &["log", "-1", "--format=%ct", &head])
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+                .unwrap_or(0);
+            let changed = if worktree.missing {
+                0
+            } else {
+                git(&worktree.path, &["status", "--porcelain", "--untracked-files=normal"])
+                    .map(|text| text.lines().filter(|line| !line.is_empty()).count())
+                    .unwrap_or(0)
+            };
+            let target = worktree.base.as_deref().and_then(|base| git::base_ref(main, base)).or_else(|| fallback.clone());
+            let (ahead, merged) = target.as_deref().map(|target| measure(main, &head, target)).unwrap_or((0, false));
+            WorktreeState {
+                upstream_gone: worktree.branch.as_deref().is_some_and(|branch| gone.contains(branch)),
+                path: worktree.path,
+                last_commit,
+                changed,
+                target,
+                ahead,
+                merged,
+            }
+        })
+        .collect())
+}
+
+/// How many commits `head` has that `target` has not, and whether each of
+/// them is in `target` by content anyway. `git cherry` marks such a commit
+/// `-`: a rebase merge gives the commits new ids, never new changes.
+fn measure(main: &str, head: &str, target: &str) -> (u32, bool) {
+    let ahead = git(main, &["rev-list", "--count", &format!("{target}..{head}")])
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0);
+    if ahead == 0 {
+        return (0, true);
+    }
+    let cherry = git(main, &["cherry", target, head]).unwrap_or_default();
+    let merged = cherry.lines().any(|line| !line.is_empty()) && cherry.lines().filter(|line| !line.is_empty()).all(|line| line.starts_with('-'));
+    (ahead, merged)
+}
+
+/// Forgets a worktree whose folder has gone, as git lists it under the
+/// repository `cwd` is in, with the branch Roer made for it if merged, as
+/// [`worktree_remove`] would. That one starts from the folder, which is
+/// not there to start from. Refused for a worktree whose folder is there.
+#[tauri::command(async)]
+pub fn worktree_forget(cwd: String, path: String) -> Result<Removal, String> {
+    let repo = git::repo(&cwd)?;
+    forget(&repo.main, &path)
+}
+
+fn forget(main: &str, path: &str) -> Result<Removal, String> {
+    if !list(main)?.iter().any(|worktree| worktree.path == path && worktree.missing && !worktree.main) {
+        return Err(format!("{path} is not a worktree whose folder has gone."));
+    }
+    remove(main, path, true)
 }
 
 /// Deletes a branch whatever it holds, for the branch [`worktree_remove`]
@@ -715,6 +834,21 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_landed_by_a_rebase_merge_goes_with_its_worktree() {
+        let (main, home) = setup("a-branch-landed-by-a-rebase-merge-goes");
+        let at = create(&main, &home, "landed", None).unwrap().worktree.path;
+        write(Path::new(&at), "l.txt", "l\n");
+        must(&at, &["add", "."]);
+        commit(&at, "l");
+        write(Path::new(&main), "other.txt", "other\n");
+        must(&main, &["add", "."]);
+        commit(&main, "other");
+        must(&main, &["cherry-pick", "landed"]);
+        let removal = remove(&main, &at, false).unwrap();
+        assert_eq!(removal, Removal::Removed { deleted_branch: Some("landed".into()), unmerged_branch: None });
+    }
+
+    #[test]
     fn a_branch_roer_did_not_make_survives_its_worktree() {
         let (main, home) = setup("a-branch-roer-did-not-make-survives-its-worktree");
         must(&main, &["branch", "mine"]);
@@ -728,6 +862,52 @@ mod tests {
     fn the_main_checkout_is_not_removed() {
         let (main, _) = setup("the-main-checkout-is-not-removed");
         assert!(remove(&main, &main, true).is_err());
+    }
+
+    #[test]
+    fn a_state_says_what_a_worktree_holds_and_whether_its_commits_are_elsewhere() {
+        let (main, home) = setup("a-state-says-what-a-worktree-holds");
+        let fresh = create(&main, &home, "fresh", None).unwrap().worktree.path;
+        let dirty = create(&main, &home, "dirty", None).unwrap().worktree.path;
+        write(Path::new(&dirty), "draft.txt", "draft\n");
+        write(Path::new(&dirty), ".env", "ignored\n");
+        let ahead = create(&main, &home, "ahead", None).unwrap().worktree.path;
+        write(Path::new(&ahead), "a.txt", "a\n");
+        must(&ahead, &["add", "."]);
+        commit(&ahead, "a");
+        let landed = create(&main, &home, "landed", None).unwrap().worktree.path;
+        write(Path::new(&landed), "l.txt", "l\n");
+        must(&landed, &["add", "."]);
+        commit(&landed, "l");
+        // Landed by a rebase merge: the same change, a new commit on a main
+        // that moved on meanwhile.
+        write(Path::new(&main), "other.txt", "other\n");
+        must(&main, &["add", "."]);
+        commit(&main, "other");
+        must(&main, &["cherry-pick", "landed"]);
+
+        let states = states(&main).unwrap();
+        let by = |path: &str| states.iter().find(|state| state.path == path).unwrap().clone();
+        assert_eq!(states.len(), 4);
+        assert_eq!((by(&fresh).changed, by(&fresh).ahead, by(&fresh).merged), (0, 0, true));
+        assert_eq!(by(&dirty).changed, 1);
+        assert_eq!((by(&ahead).ahead, by(&ahead).merged), (1, false));
+        assert_eq!((by(&landed).ahead, by(&landed).merged), (1, true));
+        assert!(by(&fresh).last_commit > 0);
+        assert_eq!(by(&fresh).target.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn a_worktree_whose_folder_has_gone_is_forgotten_only_then() {
+        let (main, home) = setup("a-worktree-whose-folder-has-gone-is-forgotten");
+        let kept = create(&main, &home, "kept", None).unwrap().worktree.path;
+        let gone = create(&main, &home, "gone", None).unwrap().worktree.path;
+        std::fs::remove_dir_all(&gone).unwrap();
+        assert!(forget(&main, &kept).is_err());
+        assert!(forget(&main, &main).is_err());
+        assert_eq!(forget(&main, &gone).unwrap(), Removal::Removed { deleted_branch: Some("gone".into()), unmerged_branch: None });
+        let left: Vec<String> = list(&main).unwrap().into_iter().map(|worktree| worktree.path).collect();
+        assert_eq!(left, vec![main.clone(), kept]);
     }
 
     #[test]

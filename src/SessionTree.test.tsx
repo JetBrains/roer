@@ -10,6 +10,7 @@ import { useSessionBrowser } from "./lib/useSessionBrowser";
 import { listWorkspaces } from "./lib/workspaces";
 import {
   deleteWorktreeBranch,
+  forgetWorktree,
   listWorktrees,
   removeWorktree,
   uncommittedInWorktree,
@@ -42,6 +43,7 @@ vi.mock("./lib/worktrees", () => ({
   removeWorktree: vi.fn(),
   uncommittedInWorktree: vi.fn(async () => []),
   deleteWorktreeBranch: vi.fn(),
+  forgetWorktree: vi.fn(),
 }));
 
 const project = { id: "p1", name: "roer", path: "/work/roer" };
@@ -174,7 +176,15 @@ describe("ordering worktrees and finding sessions", () => {
   });
 });
 
-function Harness({ onOpen, token = "none" }: { onOpen: (request: OpenRequest) => void; token?: string }) {
+function Harness({
+  onOpen,
+  token = "none",
+  openCleanup = vi.fn(),
+}: {
+  onOpen: (request: OpenRequest) => void;
+  token?: string;
+  openCleanup?: (projectPath: string) => void;
+}) {
   const browser = useSessionBrowser({ token, onOpen });
   return (
     <SessionTree
@@ -193,6 +203,7 @@ function Harness({ onOpen, token = "none" }: { onOpen: (request: OpenRequest) =>
       openInWorktree={browser.openInWorktree}
       openPickAgent={browser.openPickAgent}
       handleRemoveWorktree={browser.handleRemoveWorktree}
+      openCleanup={openCleanup}
       folderInView={browser.folderInView}
       treePick={browser.treePick}
       setTreePick={browser.setTreePick}
@@ -205,6 +216,7 @@ function Harness({ onOpen, token = "none" }: { onOpen: (request: OpenRequest) =>
 /** The tree with where a plain New session would start beside it. */
 function WithNewSession({ onOpen }: { onOpen: (request: OpenRequest) => void }) {
   const browser = useSessionBrowser({ token: "none", onOpen });
+  const openCleanup = browser.openCleanup;
   return (
     <>
       <output aria-label="New session starts in">{browser.newSessionCwd()}</output>
@@ -224,6 +236,7 @@ function WithNewSession({ onOpen }: { onOpen: (request: OpenRequest) => void }) 
         openInWorktree={browser.openInWorktree}
         openPickAgent={browser.openPickAgent}
         handleRemoveWorktree={browser.handleRemoveWorktree}
+      openCleanup={openCleanup}
         folderInView={browser.folderInView}
         treePick={browser.treePick}
         setTreePick={browser.setTreePick}
@@ -514,6 +527,71 @@ describe("the session tree", () => {
     const name = linked.path.split("/").pop();
     fireEvent.click(await screen.findByRole("button", { name: `Remove the worktree ${name}` }));
     await waitFor(() => expect(deleteWorktreeBranch).toHaveBeenCalledWith("/work/roer", "fix-login"));
+  });
+
+  it("folds idle worktrees behind one row, opens it on asking, and offers the cleanup", async () => {
+    const idle = (branch: string, extra: Partial<Worktree> = {}): Worktree => ({ ...linked, path: `/work/wt/${branch}`, branch, ...extra });
+    vi.mocked(listWorktrees).mockResolvedValue([main, linked, idle("old-a"), idle("old-b")]);
+    vi.mocked(listSessions).mockResolvedValue([session("%3", linked.path, { command: "claude" })]);
+    const openCleanup = vi.fn();
+    render(<Harness onOpen={vi.fn()} openCleanup={openCleanup} />);
+
+    const tree = within(await screen.findByRole("region", { name: "Running sessions" }));
+    const toggle = await tree.findByRole("button", { name: /2 idle worktrees/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // The busy worktree stays in sight; the idle ones are behind the row.
+    expect(tree.getByText("fix-login")).toBeInTheDocument();
+    expect(tree.queryByText("old-a")).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(tree.getByText("old-a")).toBeInTheDocument();
+    expect(localStorage.getItem("roer:open-idle-worktrees")).toContain("idle-p1");
+    fireEvent.click(toggle);
+    expect(tree.queryByText("old-a")).not.toBeInTheDocument();
+
+    // A search finds them where they are, without the row.
+    fireEvent.change(tree.getByRole("searchbox", { name: "Find a session" }), { target: { value: "old-b" } });
+    expect(tree.getByText("old-b")).toBeInTheDocument();
+    expect(tree.queryByRole("button", { name: /idle worktrees/ })).not.toBeInTheDocument();
+    fireEvent.change(tree.getByRole("searchbox", { name: "Find a session" }), { target: { value: "" } });
+
+    fireEvent.click(tree.getByRole("button", { name: "Clean up…" }));
+    expect(openCleanup).toHaveBeenCalledWith("/work/roer");
+  });
+
+  it("removes for the cleanup without asking: sessions end, branches go when told", async () => {
+    vi.mocked(listSessions).mockResolvedValue([session("%3", `${linked.path}/src`, { command: "claude" })]);
+    vi.mocked(confirmAction).mockReset();
+    vi.mocked(killSession).mockReset().mockResolvedValue(undefined);
+    vi.mocked(removeWorktree).mockReset().mockResolvedValue({ kind: "removed", deletedBranch: null, unmergedBranch: "fix-login" });
+    vi.mocked(forgetWorktree).mockReset().mockResolvedValue({ kind: "removed", deletedBranch: "gone", unmergedBranch: null });
+    vi.mocked(deleteWorktreeBranch).mockReset().mockResolvedValue(undefined);
+    const { result } = renderHook(() => useSessionBrowser({ token: "none", onOpen: vi.fn() }));
+    await waitFor(() => expect(result.current.worktrees["/work/roer"]).toHaveLength(2));
+    await waitFor(() => expect(result.current.sessionsIn(linked)).toBe(1));
+
+    let kept: unknown;
+    await act(async () => {
+      kept = await result.current.removeForCleanup("/work/roer", linked, false);
+    });
+    expect(kept).toEqual({ deletedBranch: null, keptBranch: "fix-login" });
+    expect(killSession).toHaveBeenCalledWith("%3");
+    expect(removeWorktree).toHaveBeenCalledWith(linked.path, true);
+    expect(deleteWorktreeBranch).not.toHaveBeenCalled();
+
+    let dropped: unknown;
+    await act(async () => {
+      dropped = await result.current.removeForCleanup("/work/roer", linked, true);
+    });
+    expect(dropped).toEqual({ deletedBranch: "fix-login", keptBranch: null });
+    expect(deleteWorktreeBranch).toHaveBeenCalledWith("/work/roer", "fix-login");
+
+    const gone = { ...linked, path: "/work/wt/gone", branch: "gone", missing: true };
+    await act(async () => {
+      await result.current.removeForCleanup("/work/roer", gone, true);
+    });
+    expect(forgetWorktree).toHaveBeenCalledWith("/work/roer", gone.path);
+    expect(confirmAction).not.toHaveBeenCalled();
   });
 
   it("removes nothing when the first question is declined", async () => {
