@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 import type { OpenFile, Scope, Session } from "./api";
-import { HostProvider, type AgentSession, type StartSession } from "./context";
+import { HostProvider, type AgentSession, type SideColumnHost, type StartSession } from "./context";
 import { logExtension } from "./loader";
 import type { StageTabEntry } from "./registry";
 
@@ -54,15 +54,17 @@ export interface TabBodyProps {
   startSession?: StartSession;
   sessions?: readonly AgentSession[];
   showSession?: (pane: string) => void;
+  /** The left column, for the tab with the keyboard to borrow. */
+  sideColumn?: SideColumnHost;
 }
 
 /** An extension's tab, with the session and stage its hooks read. */
-export function TabBody({ entry, session, scope = null, active, focused = active, openFile, activateTab, startSession, sessions, showSession }: TabBodyProps) {
+export function TabBody({ entry, session, scope = null, active, focused = active, openFile, activateTab, startSession, sessions, showSession, sideColumn }: TabBodyProps) {
   const View = entry.component;
   // Another session is another tab, unless the tab asked to keep its state.
   const key = entry.keepAcrossSessions ? "kept" : (session?.pane ?? "none");
   return (
-    <HostProvider value={{ extension: entry.extension, session, scope, active, focused, openFile, activateTab, startSession, sessions, showSession }}>
+    <HostProvider value={{ extension: entry.extension, session, scope, active, focused, openFile, activateTab, startSession, sessions, showSession, sideColumn }}>
       {/* A new component (a reload) starts the boundary over, and so does another session. */}
       <Catch key={`${entry.generation}:${key}`} extension={entry.extension}>
         <View />

@@ -18,6 +18,7 @@ import {
   useOpenFile,
   useSessions,
   useShowSession,
+  useSideColumn,
   useStartSession,
   useThreadSender,
   useThreads,
@@ -89,6 +90,8 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
   const [said, setSaid] = useState<string | null>(null);
   /** Where Branch puts its own controls, so the tab has one bar rather than two. */
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  // The branch's files in the window's left column, while this tab has the keyboard and the column is lent.
+  const sideFiles = useSideColumn("Files", scope === "branch" && !!session);
   const checkedOut = where?.branch ?? null;
   const branch = picked ?? checkedOut;
   // The branch picked when it is not the checked-out one: the views read it from git rather than the worktree.
@@ -346,6 +349,7 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
           // commits on screen (and taking comments on them) until the new one's arrive.
           key={`${root ?? ""}\0${branch ?? ""}`}
           toolbar={slot}
+          treeTarget={sideFiles}
           branch={branch ?? (where ? "HEAD" : undefined)}
           cwd={session?.cwd}
           pane={session?.pane}
