@@ -515,6 +515,33 @@ describe("App", () => {
     expect(localStorage.getItem("roer:sidebar-collapsed")).toBe("0");
   });
 
+  it("drags the sidebar's edge to resize it, within bounds, remembering the width", async () => {
+    render(<App />);
+    const sidebar = screen.getByLabelText("Workspaces");
+    const handle = document.querySelector(".sidebar-resize-handle")!;
+    expect(sidebar).toHaveStyle({ flexBasis: "240px" });
+
+    fireEvent.pointerDown(handle, { button: 2, clientX: 240 });
+    expect(sidebar).not.toHaveClass("resizing");
+
+    fireEvent.pointerDown(handle, { button: 0, clientX: 240 });
+    expect(sidebar).toHaveClass("resizing");
+    fireEvent.pointerMove(window, { clientX: 300 });
+    expect(sidebar).toHaveStyle({ flexBasis: "300px" });
+    fireEvent.pointerMove(window, { clientX: 20 });
+    expect(sidebar).toHaveStyle({ flexBasis: "180px" });
+    fireEvent.pointerMove(window, { clientX: 340 });
+    fireEvent.pointerUp(window);
+    expect(sidebar).not.toHaveClass("resizing");
+    expect(localStorage.getItem("roer:sidebar-width")).toBe("340");
+
+    fireEvent.doubleClick(handle);
+    expect(sidebar).toHaveStyle({ flexBasis: "240px" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
+    expect(document.querySelector(".sidebar-resize-handle")).toBeNull();
+  });
+
   it("steps the theme from the title bar, remembering it and repainting the terminal", async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: /new session/i }));

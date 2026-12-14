@@ -234,6 +234,9 @@ function SessionTabBody({
   return <TabBody {...body} session={given === undefined ? own : given} />;
 }
 
+const SIDEBAR_WIDTH = 240;
+const clampSidebarWidth = (width: number): number => Math.min(520, Math.max(180, Math.round(width)));
+
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** A pane's or divider's place on the stage, from its fractions. */
@@ -456,6 +459,44 @@ export function App() {
       sidebarCollapsed ? "1" : "0",
     );
   }, [sidebarCollapsed]);
+  // Dragged from its right edge; persisted like the panel's width on the
+  // other side, since a deliberate drag is a preference worth keeping.
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const stored = Number(localStorage.getItem("roer:sidebar-width"));
+    return Number.isFinite(stored) && stored > 0 ? clampSidebarWidth(stored) : SIDEBAR_WIDTH;
+  });
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  useEffect(() => {
+    if (!sidebarResizing) localStorage.setItem("roer:sidebar-width", String(sidebarWidth));
+  }, [sidebarWidth, sidebarResizing]);
+  const handleSidebarResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    // The primary button only: a right-click on the edge is not a drag.
+    if (e.button !== 0) return;
+    e.preventDefault();
+    // Captured, so a release outside the window still ends the drag, and a
+    // terminal or iframe under the pointer never swallows the moves.
+    const handle = e.currentTarget;
+    const pointer = e.pointerId;
+    handle.setPointerCapture?.(pointer);
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    setSidebarResizing(true);
+    const handleMove = (ev: PointerEvent) => {
+      setSidebarWidth(clampSidebarWidth(startWidth + ev.clientX - startX));
+    };
+    const handleUp = () => {
+      setSidebarResizing(false);
+      if (handle.hasPointerCapture?.(pointer)) handle.releasePointerCapture(pointer);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      window.removeEventListener("blur", handleUp);
+    };
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    window.addEventListener("blur", handleUp);
+  };
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const [notificationsOn, setNotificationsOn] = useNotificationsOn();
   const commentsOn = useCommentsOn();
@@ -2121,6 +2162,8 @@ export function App() {
       <main className="shell" aria-label="Roer session">
         <WorkspaceSidebar
           collapsed={sidebarCollapsed}
+          width={sidebarWidth}
+          resizing={sidebarResizing}
           status={browser.status}
           failure={browser.failure}
           workspaces={browser.workspaces}
@@ -2176,6 +2219,15 @@ export function App() {
             onAddProject={browser.projects.length > 0 ? () => browser.openAddProject() : undefined}
           />
         </WorkspaceSidebar>
+        {!sidebarCollapsed ? (
+          <div
+            className={sidebarResizing ? "sidebar-resize-handle resizing" : "sidebar-resize-handle"}
+            aria-hidden
+            title="Drag to resize, double-click to reset"
+            onPointerDown={handleSidebarResizeStart}
+            onDoubleClick={() => setSidebarWidth(SIDEBAR_WIDTH)}
+          />
+        ) : null}
 
         <section className="stage">
           <div className="tab-bar">

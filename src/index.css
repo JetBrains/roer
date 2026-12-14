@@ -298,6 +298,35 @@ code {
   transition: flex-basis 0.12s ease;
 }
 
+.sidebar.resizing {
+  transition: none;
+}
+
+/* The sidebar's right edge, dragged to resize it. Ten pixels to grab, but
+   the negative margins keep it from taking any room in the row. */
+.sidebar-resize-handle {
+  flex: none;
+  position: relative;
+  width: 10px;
+  margin: 0 -5px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.sidebar-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+}
+
+.sidebar-resize-handle:hover::after,
+.sidebar-resize-handle.resizing::after {
+  background: var(--roer-accent);
+}
+
 /* Collapsed rather than unmounted, so the Workspaces/Projects tab choice
    survives being reopened. */
 .sidebar.collapsed {
@@ -763,8 +792,13 @@ button.tab[aria-disabled="true"] {
     flex-direction: column;
   }
 
+  .sidebar-resize-handle {
+    display: none;
+  }
+
+  /* Important, to beat the dragged width set inline. */
   .sidebar {
-    flex: 0 0 auto;
+    flex: 0 0 auto !important;
     max-height: 45%;
     border-right: none;
     border-bottom: 1px solid var(--roer-border);

@@ -26,6 +26,10 @@ export type WorkspaceSidebarProps = Pick<
   /** Collapsed to a sliver by the toggle in the title bar. Stays mounted so
    * the Workspaces/Projects tab choice survives being reopened. */
   collapsed: boolean;
+  /** Its width while open, dragged from the handle on its right edge. */
+  width?: number;
+  /** Mid-drag: the edge follows the pointer instead of easing after it. */
+  resizing?: boolean;
   /** What goes below the picker: the tree of running sessions. */
   children?: ReactNode;
 };
@@ -54,6 +58,8 @@ export function WorkspaceSidebar({
   handleRenameProject,
   handleDeleteProject,
   collapsed,
+  width,
+  resizing = false,
   children,
 }: WorkspaceSidebarProps) {
   const [tab, setTab] = useState<"workspaces" | "projects">("workspaces");
@@ -67,7 +73,8 @@ export function WorkspaceSidebar({
 
   return (
     <nav
-      className={collapsed ? "sidebar collapsed" : "sidebar"}
+      className={collapsed ? "sidebar collapsed" : resizing ? "sidebar resizing" : "sidebar"}
+      style={collapsed || width === undefined ? undefined : { flexBasis: width }}
       aria-label="Workspaces"
       aria-hidden={collapsed}
       inert={collapsed}
