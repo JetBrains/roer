@@ -28,6 +28,23 @@ export interface CreatedWorktree {
   warnings: string[];
 }
 
+/** What a cleanup shows of a linked worktree, read on asking: `listWorktrees` is polled and stays cheap. */
+export interface WorktreeState {
+  path: string;
+  /** When its checked-out commit was made, in seconds since the epoch; 0 when unknown. */
+  lastCommit: number;
+  /** Uncommitted and untracked files, ignored ones not counted. */
+  changed: number;
+  /** What its branch is measured against: its recorded base, else the default branch. */
+  target: string | null;
+  /** Commits it has that `target` has not. */
+  ahead: number;
+  /** None of its commits is missing from `target`, by content: none of its own, or a rebase merge landed them. */
+  merged: boolean;
+  /** Its branch tracked a remote branch that has gone, as a merged pull request leaves it. */
+  upstreamGone: boolean;
+}
+
 export type WorktreeRemoval =
   | { kind: "removed"; deletedBranch: string | null; unmergedBranch: string | null }
   | { kind: "dirty"; files: string[] };
@@ -60,3 +77,10 @@ export const uncommittedInWorktree = (path: string): Promise<string[]> => invoke
 /** Deletes a branch whatever it holds, once someone said its commits can go. */
 export const deleteWorktreeBranch = (cwd: string, branch: string): Promise<void> =>
   invoke("worktree_delete_branch", { cwd, branch });
+
+/** The state of every linked worktree of the repository `cwd` is in. */
+export const worktreeStates = (cwd: string): Promise<WorktreeState[]> => invoke("worktree_states", { cwd });
+
+/** Forgets a worktree of the repository `cwd` is in whose folder has gone, which `removeWorktree` cannot start from. */
+export const forgetWorktree = (cwd: string, path: string): Promise<WorktreeRemoval> =>
+  invoke("worktree_forget", { cwd, path });

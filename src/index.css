@@ -1024,6 +1024,31 @@ button.scope-picker .muted {
   opacity: 0.7;
 }
 
+/* Idle worktrees folded behind one quiet row, its cleanup beside it. */
+.session-tree button.tree-idle-toggle {
+  color: var(--roer-muted);
+  font-size: 11px;
+}
+
+.session-tree button.tree-idle-toggle:hover {
+  color: var(--roer-fg);
+}
+
+.tree-checkout-head button.tree-idle-clean {
+  flex: 0 0 auto;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.tree-checkout-head:hover button.tree-idle-clean,
+.tree-checkout-head button.tree-idle-clean:focus-visible {
+  opacity: 1;
+}
+
+.tree-idle > ul {
+  margin-top: 2px;
+}
+
 .tree-checkout-head .counts {
   flex: 0 0 auto;
   font-size: 10.5px;
@@ -3240,6 +3265,149 @@ button.tree-row.selected {
   gap: 6px;
   max-height: 40vh;
   overflow-y: auto;
+}
+
+/* The worktree cleanup: wider than a setup question, for a list. */
+.popup.worktree-cleanup {
+  align-self: flex-start;
+  width: min(680px, 92vw);
+}
+
+.cleanup-select {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+}
+
+.cleanup-select button.link {
+  font-size: 12px;
+}
+
+.cleanup-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--roer-border);
+  border-radius: 6px;
+}
+
+.cleanup-row + .cleanup-row {
+  border-top: 1px solid var(--roer-border);
+}
+
+.cleanup-row label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+
+.cleanup-row label:hover {
+  background: var(--roer-hover);
+}
+
+.cleanup-row.removed {
+  opacity: 0.55;
+}
+
+.cleanup-row.removed .cleanup-branch {
+  text-decoration: line-through;
+}
+
+.cleanup-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cleanup-branch {
+  font-family: var(--ide-mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-path {
+  font-size: 11px;
+  color: var(--roer-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cleanup-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.cleanup-badge {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  color: var(--roer-muted);
+}
+
+.cleanup-badge.done {
+  color: var(--roer-plus);
+}
+
+.cleanup-badge.merged {
+  color: var(--roer-merged);
+}
+
+.cleanup-badge.warn {
+  color: var(--roer-warn);
+}
+
+.cleanup-badge.lost {
+  color: var(--roer-minus);
+}
+
+.cleanup-badge.live {
+  color: var(--roer-accent);
+}
+
+.cleanup-age {
+  min-width: 52px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--roer-muted);
+  white-space: nowrap;
+}
+
+.cleanup-progress {
+  font-size: 11px;
+  color: var(--roer-muted);
+}
+
+.cleanup-progress.done {
+  color: var(--roer-plus);
+}
+
+.cleanup-progress.failed {
+  color: var(--roer-minus);
+}
+
+@media (max-width: 520px) {
+  .cleanup-row label {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .cleanup-badges {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
 }
 
 .setup-error {

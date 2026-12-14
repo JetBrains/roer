@@ -494,6 +494,8 @@ fn dispatch(state: &Arc<AppState>, cmd: &str, args: Value, cid: Option<&str>) ->
             call_res!(args, crate::worktrees::worktree_create, "cwd": String, "name": String, "base": Option<String>)
         }
         "worktree_remove" => call_res!(args, crate::worktrees::worktree_remove, "path": String, "force": bool),
+        "worktree_states" => call_res!(args, crate::worktrees::worktree_states, "cwd": String),
+        "worktree_forget" => call_res!(args, crate::worktrees::worktree_forget, "cwd": String, "path": String),
         "worktree_uncommitted" => call_res!(args, crate::worktrees::worktree_uncommitted, "path": String),
         "worktree_delete_branch" => {
             call_res!(args, crate::worktrees::worktree_delete_branch, "cwd": String, "branch": String)

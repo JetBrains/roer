@@ -26,6 +26,10 @@ import {
   type OpenRequest,
 } from "./SessionBrowser";
 
+/** How many idle worktrees a Project has before they fold behind one row:
+ * a single one is no shorter folded. */
+export const MIN_IDLE_GROUP = 2;
+
 /** Live sessions in the order they matter: waiting, working, the rest, each
  * the most recently opened first. */
 export const byLiveRank =
@@ -158,6 +162,7 @@ export type SessionTreeProps = Pick<
   | "openInWorktree"
   | "openPickAgent"
   | "handleRemoveWorktree"
+  | "openCleanup"
   | "folderInView"
   | "treePick"
   | "setTreePick"
@@ -197,6 +202,7 @@ export function SessionTree({
   openInWorktree,
   openPickAgent,
   handleRemoveWorktree,
+  openCleanup,
   folderInView,
   treePick,
   setTreePick,
@@ -220,6 +226,8 @@ export function SessionTree({
   // A search looks inside folded Projects and branches too, and leaves the
   // folds as they were for when it is cleared.
   const folded: ReadonlySet<string> = searching ? new Set() : savedFolds;
+  // Idle worktrees start folded behind one row; opening it is remembered.
+  const [openIdle, toggleOpenIdle] = useFolded("roer:open-idle-worktrees");
   const heldByPane = useHeldRequests();
   const toggleFold = (key: string) => {
     if (!searching) toggleSavedFold(key);
@@ -448,6 +456,41 @@ export function SessionTree({
     );
   };
 
+  /**
+   * A Project's checkouts, those with nothing running in them folded behind
+   * one row once there are a few: worktrees left from earlier work pile up,
+   * and would push the live ones apart. The one picked for New session stays
+   * out, and a search shows every match where it is.
+   */
+  const checkouts = (node: TreeProject<SessionInfo>) => {
+    const idle = node.checkouts.filter(
+      (each) => !each.worktree.main && each.items.length === 0 && treePick?.key !== `checkout:${each.worktree.path}`,
+    );
+    if (searching || idle.length < MIN_IDLE_GROUP) return node.checkouts.map((each) => checkout(each));
+    const key = `idle-${node.project.id}`;
+    const open = openIdle.has(key);
+    return [
+      ...node.checkouts.filter((each) => !idle.includes(each)).map((each) => checkout(each)),
+      <li key="idle" className="tree-checkout tree-idle">
+        <div className="tree-checkout-head">
+          <button type="button" className="fold tree-idle-toggle" aria-expanded={open} onClick={() => toggleOpenIdle(key)}>
+            {open ? <ChevronDown size={11} aria-hidden="true" /> : <ChevronRight size={11} aria-hidden="true" />}
+            <span className="fold-label">{idle.length} idle worktrees</span>
+          </button>
+          <button
+            type="button"
+            className="link tree-idle-clean"
+            title={`Pick which of ${node.project.name}'s worktrees to remove`}
+            onClick={() => openCleanup(node.project.path)}
+          >
+            Clean up…
+          </button>
+        </div>
+        {open ? <ul>{idle.map((each) => checkout(each))}</ul> : null}
+      </li>,
+    ];
+  };
+
   /** A session in the Project's main checkout, on whatever branch it is on,
    * in one press, folded or not, without scrolling past its worktrees. */
   const projectPlus = (node: TreeProject<SessionInfo>) => {
@@ -504,7 +547,7 @@ export function SessionTree({
             )}
             {projectPlus(node)}
           </h3>
-          {folded.has(`project-${node.project.id}`) ? null : <ul>{node.checkouts.map((each) => checkout(each))}</ul>}
+          {folded.has(`project-${node.project.id}`) ? null : <ul>{checkouts(node)}</ul>}
         </div>
       ))}
       {/* The Workspace's own folder, shaped as a Project with one checkout:

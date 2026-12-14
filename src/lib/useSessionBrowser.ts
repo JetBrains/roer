@@ -10,6 +10,7 @@ import type { PickerStart } from "../NewSessionPicker";
 import {
   createWorktree,
   deleteWorktreeBranch,
+  forgetWorktree,
   listWorktrees,
   removeWorktree,
   restorableWorktree,
@@ -671,6 +672,34 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
         void refreshWorktrees();
         void refresh();
       });
+  };
+
+  // The Project whose worktrees the cleanup dialog is open on, by its path.
+  const [cleanup, setCleanup] = useState<string | null>(null);
+
+  /**
+   * Removes one worktree for the cleanup dialog, whose list has already said
+   * what goes with it, so nothing more is asked: its sessions end, its folder
+   * goes whatever is in it (or git forgets it, with the folder already gone),
+   * and its branch too with `dropBranch`, else only the merged one Roer made.
+   * The lists are read again once the whole cleanup is done (`finishCleanup`).
+   */
+  const removeForCleanup = async (projectPath: string, worktree: Worktree, dropBranch: boolean) => {
+    const main = worktrees[projectPath]?.find((other) => other.main)?.path ?? projectPath;
+    for (const session of sessions.filter((one) => within(one.cwd, worktree.path))) await killSession(session.pane);
+    const removal = worktree.missing ? await forgetWorktree(main, worktree.path) : await removeWorktree(worktree.path, true);
+    if (removal.kind !== "removed") throw new Error(`${worktree.branch ?? worktree.commit} could not be removed.`);
+    const leftover = removal.unmergedBranch ?? (removal.deletedBranch ? null : worktree.branch);
+    if (dropBranch && leftover) {
+      await deleteWorktreeBranch(main, leftover);
+      return { deletedBranch: leftover, keptBranch: null };
+    }
+    return { deletedBranch: removal.deletedBranch, keptBranch: removal.unmergedBranch };
+  };
+
+  const finishCleanup = () => {
+    void refreshWorktrees();
+    void refresh();
   };
 
   const handleCreateWorkspace = (name: string) => {
@@ -1509,6 +1538,13 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
     newSessionPlace,
     openInWorktree,
     handleRemoveWorktree,
+    cleanup,
+    openCleanup: (projectPath: string) => setCleanup(projectPath),
+    closeCleanup: () => setCleanup(null),
+    removeForCleanup,
+    finishCleanup,
+    /** How many live sessions run in a worktree, which end with it. */
+    sessionsIn: (worktree: Worktree) => sessions.filter((one) => within(one.cwd, worktree.path)).length,
     attachNewProjectForNewSession,
     folderRepos,
     confirmFolderRepos,

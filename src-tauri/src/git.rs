@@ -974,7 +974,7 @@ fn is_commit(root: &str, r: &str) -> bool {
 /// branch. Origin's wins for the same reason it does in [`default_base`]: a
 /// pull request goes into the branch as GitHub has it, and the local one is
 /// often behind it, which would put upstream commits into the branch's diff.
-fn base_ref(root: &str, name: &str) -> Option<String> {
+pub(crate) fn base_ref(root: &str, name: &str) -> Option<String> {
     [format!("origin/{name}"), name.to_string()].into_iter().find(|r| is_commit(root, r))
 }
 
