@@ -32,6 +32,16 @@ interface Host {
   sessions?: readonly AgentSession[];
   /** Puts another live session on the stage, by its pane. */
   showSession?: (pane: string) => void;
+  /** The window's left column, lent to the tab that has the keyboard; absent for any other. */
+  sideColumn?: SideColumnHost;
+}
+
+/** The left column as a tab borrows it: see `useSideColumn`. */
+export interface SideColumnHost {
+  /** Asks for the column under `label`, the name its switch shows; what it returns lets go. */
+  claim: (label: string) => () => void;
+  /** Where to draw while the column shows the tab's part; null while it shows the sessions, or is hidden. */
+  target: HTMLElement | null;
 }
 
 const HostContext = createContext<Host>({
@@ -51,6 +61,21 @@ export function HostProvider({ value, children }: { value: Host; children: React
 
 /** The session on the stage; null while there is none. */
 export const useSession = (): Session | null => useContext(HostContext).session;
+
+/**
+ * The window's left column, for a part of a tab that reads better there than
+ * beside its content, such as Changes' list of files: an element to portal
+ * it into while the column shows it, else null, when the tab draws it
+ * itself. Only the tab with the keyboard gets the column; it shows a switch
+ * between the sessions and `label`, and comes back to the tab's part each
+ * time the tab takes the keyboard again. With `enabled` false, it lets go.
+ */
+export function useSideColumn(label: string, enabled = true): HTMLElement | null {
+  const host = useContext(HostContext).sideColumn;
+  const claim = host?.claim;
+  useEffect(() => (enabled && claim ? claim(label) : undefined), [claim, label, enabled]);
+  return enabled ? (host?.target ?? null) : null;
+}
 
 /** The Workspace or Project a Workspace tab section is about; null in a stage tab. */
 export const useScope = (): Scope | null => useContext(HostContext).scope;

@@ -22,8 +22,18 @@ export type {
   ToolContext,
   ToolOptions,
 } from "./api";
-export { useActivateTab, useActive, useOpenFile, useScope, useSession, useSessions, useShowSession, useStartSession } from "./context";
-export type { AgentSession, StartSession } from "./context";
+export {
+  useActivateTab,
+  useActive,
+  useOpenFile,
+  useScope,
+  useSession,
+  useSessions,
+  useShowSession,
+  useSideColumn,
+  useStartSession,
+} from "./context";
+export type { AgentSession, SideColumnHost, StartSession } from "./context";
 
 // The extension's own server.ts.
 export { useCall, useRpc } from "./rpc";

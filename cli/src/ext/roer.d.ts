@@ -252,6 +252,10 @@ declare module "roer" {
   export function useSessions(): readonly AgentSession[];
   /** Puts the live session in `pane` on the stage; null where there is no stage to put it on. */
   export function useShowSession(): ((pane: string) => void) | null;
+  /** The window's left column, for a part of the tab that reads better there, such as a list of files: an element
+   * to `createPortal` it into while the column shows it, else null, when the tab draws it itself. Only the tab with
+   * the keyboard gets it; the column shows a switch between the sessions and `label`. `enabled` false lets go. */
+  export function useSideColumn(label: string, enabled?: boolean): HTMLElement | null;
 
   // ---------------------------------------------------------------- server.ts
 
@@ -615,6 +619,8 @@ declare module "roer" {
   export function DiffPane(props: {
     /** null while the list is loading. */
     files: FileChange[] | null;
+    /** Where to draw the list of files instead of beside the diff: what `useSideColumn` lends. */
+    treeTarget?: HTMLElement | null;
     error: string | null;
     active: boolean;
     loadDiff: (path: string, untracked: boolean) => Promise<string>;

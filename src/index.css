@@ -865,6 +865,47 @@ button.tab[aria-disabled="true"] {
   gap: 6px;
 }
 
+/* Sessions or the tab's part (Changes' files), while a tab borrows the
+   column. */
+.sidebar .side-switch {
+  margin: 0 0 10px;
+}
+
+.sidebar .side-switch button {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.side-switch-count {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--roer-warn);
+  color: var(--roer-bg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+/* A tab's list in the column: the column's own background and width, its
+   rows as tight as beside the diff. */
+.sidebar .side-files .tree {
+  display: block;
+  flex: none;
+  padding: 0;
+  margin: 0 -12px;
+  border-right: none;
+  background: none;
+  overflow: visible;
+}
+
+.sidebar .side-files .pad {
+  padding: 4px 0;
+}
+
 /* The sidebar's one-line picker: which Workspace or Project the tree below
    shows, unfolded into the Workspaces/Projects panel to switch. */
 button.scope-picker {

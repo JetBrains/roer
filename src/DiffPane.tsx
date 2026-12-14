@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { createPortal } from "react-dom";
 
 import { Spans } from "./CodeLine";
 import { isCardNote, NoteCard, NoteComposer, noteKey, type ComposeAction, type NoteAction, type NoteAnswer } from "./DiffNote";
@@ -47,6 +48,9 @@ import { ImageDiff, MarkdownDiff, type LoadFile } from "./RenderedDiff";
 export interface DiffPaneProps {
   /** `null` while the file list itself is still loading. */
   files: FileChange[] | null;
+  /** Where to draw the list of files instead of beside the diff: the window's left column, lent by
+   * `useSideColumn`. */
+  treeTarget?: HTMLElement | null;
   error: string | null;
   /** Whether this pane is on top, which is when it takes the keyboard. */
   active: boolean;
@@ -510,6 +514,7 @@ export function DiffPane({
   composeActions,
   renderNote,
   loadFile,
+  treeTarget,
 }: DiffPaneProps) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [composing, setComposing] = useState<(Spot & { path: string }) | null>(null);
@@ -936,6 +941,77 @@ export function DiffPane({
 
   const count = files?.length ?? 0;
 
+  // The files, beside the diff or in the window's left column when the tab lends them it.
+  const treeList = (
+    <ul className="tree" aria-label="Changed files">
+      {visible.map((row) => {
+        const isSelected =
+          row.kind === "file" && row.path === selection?.path;
+        const indent = { paddingLeft: `${6 + row.depth * 12}px` };
+        return (
+          <li key={`${row.kind}:${row.path}`} className={row.kind === "file" ? "tree-file" : undefined}>
+            {row.kind === "dir" ? (
+              <button
+                type="button"
+                className="tree-row dir"
+                style={indent}
+                onClick={() => toggle(row.path)}
+                aria-expanded={!collapsed.has(row.path)}
+              >
+                <span className="caret">
+                  {collapsed.has(row.path) ? "▸" : "▾"}
+                </span>
+                <span className="name">{row.name}</span>
+                <span className="muted">{row.count}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                ref={(node) => {
+                  rowRefs.current.set(row.path, node);
+                }}
+                className={
+                  isSelected ? "tree-row file selected" : "tree-row file"
+                }
+                style={indent}
+                aria-current={isSelected ? "true" : undefined}
+                onClick={() => select({ path: row.path, at: 0 })}
+              >
+                <span
+                  className={
+                    isStaged(row.file) ? "letter staged" : "letter"
+                  }
+                >
+                  {statusLetter(row.file)}
+                </span>
+                <span className="name">{row.name}</span>
+                {row.file.binary && <span className="muted">bin</span>}
+                {row.file.counted && (
+                  <span className="counts">
+                    <span className="plus">+{row.file.added}</span>
+                    <span className="minus">−{row.file.deleted}</span>
+                  </span>
+                )}
+              </button>
+            )}
+            {/* Beside the file's button rather than in it, so it can be focused and pressed on its own. */}
+            {row.kind === "file" && notesPerFile.has(row.path) ? (
+              <button
+                type="button"
+                className="note-count"
+                title="Go to the first note on this file"
+                aria-label={`Go to the first of ${plural(notesPerFile.get(row.path) ?? 0, "note", "notes")} on ${row.name}`}
+                onClick={() => selectFirstNote(row.path)}
+              >
+                {notesPerFile.get(row.path)}
+              </button>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   return (
     <div
       className="changes"
@@ -945,17 +1021,28 @@ export function DiffPane({
       onKeyDown={onKeyDown}
       aria-label={ariaLabel ?? "Diff"}
     >
+      {/* Inside the pane in React's tree, wherever it is drawn: its keys still reach the pane's. */}
+      {treeTarget
+        ? createPortal(
+            <div className="side-files">
+              {count > 0 ? treeList : <p className="muted pad">{error ?? (files ? emptyMessage : "Loading changes…")}</p>}
+            </div>,
+            treeTarget,
+          )
+        : null}
       <header className="changes-head">
-        <button
-          type="button"
-          className="tree-toggle"
-          aria-label={treeHidden ? "Show files" : "Hide files"}
-          title={treeHidden ? "Show the changed files" : "Hide the changed files"}
-          aria-pressed={!treeHidden}
-          onClick={() => setTreeHidden(!treeHidden)}
-        >
-          {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-        </button>
+        {treeTarget ? null : (
+          <button
+            type="button"
+            className="tree-toggle"
+            aria-label={treeHidden ? "Show files" : "Hide files"}
+            title={treeHidden ? "Show the changed files" : "Hide the changed files"}
+            aria-pressed={!treeHidden}
+            onClick={() => setTreeHidden(!treeHidden)}
+          >
+            {treeHidden ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+          </button>
+        )}
         <strong className="changes-title">{title}</strong>
         {files ? (
           <>
@@ -1026,75 +1113,7 @@ export function DiffPane({
 
       {count > 0 ? (
         <div className="changes-body">
-          {treeHidden ? null : (
-            <ul className="tree" aria-label="Changed files">
-              {visible.map((row) => {
-                const isSelected =
-                  row.kind === "file" && row.path === selection?.path;
-                const indent = { paddingLeft: `${6 + row.depth * 12}px` };
-                return (
-                  <li key={`${row.kind}:${row.path}`} className={row.kind === "file" ? "tree-file" : undefined}>
-                    {row.kind === "dir" ? (
-                      <button
-                        type="button"
-                        className="tree-row dir"
-                        style={indent}
-                        onClick={() => toggle(row.path)}
-                        aria-expanded={!collapsed.has(row.path)}
-                      >
-                        <span className="caret">
-                          {collapsed.has(row.path) ? "▸" : "▾"}
-                        </span>
-                        <span className="name">{row.name}</span>
-                        <span className="muted">{row.count}</span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        ref={(node) => {
-                          rowRefs.current.set(row.path, node);
-                        }}
-                        className={
-                          isSelected ? "tree-row file selected" : "tree-row file"
-                        }
-                        style={indent}
-                        aria-current={isSelected ? "true" : undefined}
-                        onClick={() => select({ path: row.path, at: 0 })}
-                      >
-                        <span
-                          className={
-                            isStaged(row.file) ? "letter staged" : "letter"
-                          }
-                        >
-                          {statusLetter(row.file)}
-                        </span>
-                        <span className="name">{row.name}</span>
-                        {row.file.binary && <span className="muted">bin</span>}
-                        {row.file.counted && (
-                          <span className="counts">
-                            <span className="plus">+{row.file.added}</span>
-                            <span className="minus">−{row.file.deleted}</span>
-                          </span>
-                        )}
-                      </button>
-                    )}
-                    {/* Beside the file's button rather than in it, so it can be focused and pressed on its own. */}
-                    {row.kind === "file" && notesPerFile.has(row.path) ? (
-                      <button
-                        type="button"
-                        className="note-count"
-                        title="Go to the first note on this file"
-                        aria-label={`Go to the first of ${plural(notesPerFile.get(row.path) ?? 0, "note", "notes")} on ${row.name}`}
-                        onClick={() => selectFirstNote(row.path)}
-                      >
-                        {notesPerFile.get(row.path)}
-                      </button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          {treeHidden || treeTarget ? null : treeList}
 
           <div className="diff" aria-label="Diff" ref={diffRef}>
             {selected ? (

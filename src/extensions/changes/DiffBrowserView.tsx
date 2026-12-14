@@ -50,6 +50,8 @@ export interface DiffBrowserViewProps {
   /** Where to put the base picker, Refresh and the commit stepper: the bar of the tab around it. Without it they
    * sit in a bar of the view's own. */
   toolbar?: HTMLElement | null;
+  /** Where to draw the list of files instead of beside the diff: the window's left column. */
+  treeTarget?: HTMLElement | null;
   /** The branch to show, picked by the tab around it, which then has the picker; without it the view has its own. */
   branch?: string;
   /** Directory the session was opened in; the repository is whatever holds it. */
@@ -115,6 +117,7 @@ const slotKey = (slot: Slot): string => (slot.kind === "commit" ? slot.commit.ha
  */
 export function DiffBrowserView({
   toolbar,
+  treeTarget,
   branch: given,
   cwd,
   pane,
@@ -755,10 +758,20 @@ export function DiffBrowserView({
           {branch} has no commits {base} does not already have.
         </p>
       ) : null}
+      {/* No pane to draw the files: the left column says why rather than standing empty. */}
+      {treeTarget && active && count === 0
+        ? createPortal(
+            <div className="side-files">
+              <p className="muted pad">{commits ? `Nothing on ${branch} that ${base} lacks.` : "Loading changes…"}</p>
+            </div>,
+            treeTarget,
+          )
+        : null}
 
       {count > 0 ? (
         <DiffPane
           files={files}
+          treeTarget={active ? treeTarget : undefined}
           error={isAll ? wholeError : isLocalSelected ? localError : commitFilesError}
           active={active}
           loadDiff={loadDiff}
