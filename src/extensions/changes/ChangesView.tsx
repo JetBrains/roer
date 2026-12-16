@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   allThreads,
   baseName,
@@ -84,6 +85,9 @@ export interface ChangesViewProps {
 export function ChangesView({ session, active, onSent, onOpenCount }: ChangesViewProps) {
   const [scope, setScope] = useState<Scope>("branch");
   const [where, setWhere] = useState<{ root: string; branch: string | null; branches: string[] } | null>(null);
+  /** The session `where` was read for: until it is this one's, the branch view waits behind a loading screen
+   * rather than drawing the last session's branch with this one's folder, then starting over. */
+  const [whereFor, setWhereFor] = useState<string | null>(null);
   /** Picked by hand; null follows the branch checked out in the session. */
   const [picked, setPicked] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -105,27 +109,39 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
   // Looked up again when the session's repository changes (a `cd` into another one) and when the tab comes up,
   // so comments are never kept or sent under the repository it was in before.
   const sessionRoot = session?.root;
+  const sessionKey = `${cwd ?? ""}\0${pane ?? ""}`;
+  const resolving = whereFor !== sessionKey;
   useEffect(() => {
     let gone = false;
+    const settle = (found: typeof where) => {
+      if (gone) return;
+      setWhere(found);
+      setWhereFor(sessionKey);
+    };
     void resolveDir(cwd, pane)
       .then(async (dir) => {
         const root = await gitRoot(dir);
-        if (!root) return !gone && setWhere(null);
+        if (!root) return settle(null);
         const [current, branches] = await Promise.all([
           gitCurrentBranch(root).catch(() => null),
           gitBranches(root).catch(() => [] as string[]),
         ]);
-        if (!gone) setWhere({ root, branch: current || null, branches });
+        settle({ root, branch: current || null, branches });
       })
-      .catch(() => !gone && setWhere(null));
+      .catch(() => settle(null));
     return () => {
       gone = true;
     };
-  }, [cwd, pane, sessionBranch, sessionRoot, active]);
+  }, [cwd, pane, sessionKey, sessionBranch, sessionRoot, active]);
 
   // Another session, or another repository, starts again from its own branch.
   const root = where?.root;
   useEffect(() => setPicked(null), [cwd, pane, root]);
+  // What the Branch view last drew in whole. Until it has for this session and branch, one loading screen stays
+  // up, rather than the bar, the files and the diff each popping in as they are read.
+  const viewKey = `${sessionKey}\0${root ?? ""}\0${branch ?? ""}`;
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const covered = resolving || readyFor !== viewKey;
 
   const agent = agentTitle(session?.agent);
   const startSession = useStartSession();
@@ -327,7 +343,7 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
             not checked out
           </span>
         ) : null}
-        <div className="changes-slot" ref={setSlot} hidden={scope !== "branch"} />
+        <div className="changes-slot" ref={setSlot} hidden={scope !== "branch" || covered} />
         {said ? <span className="muted changes-said">{said}</span> : null}
         {scope !== "branch" ? <span className="review-spacer" /> : null}
         {/* Only once there is something to send or decide on; the agent's name is in the accessible names. */}
@@ -344,12 +360,28 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
         ) : null}
       </div>
       <div className="changes-scope" hidden={scope !== "branch"}>
+        {covered ? (
+          <>
+            <EmptyState variant="loading" text="Loading changes…" />
+            {sideFiles
+              ? createPortal(
+                  <div className="side-files">
+                    <p className="muted pad">Loading changes…</p>
+                  </div>,
+                  sideFiles,
+                )
+              : null}
+          </>
+        ) : null}
+        {resolving ? null : (
         <DiffBrowserView
           // Another repository or branch is another history: started over, rather than leaving the old one's
           // commits on screen (and taking comments on them) until the new one's arrive.
           key={`${root ?? ""}\0${branch ?? ""}`}
           toolbar={slot}
-          treeTarget={sideFiles}
+          treeTarget={covered ? null : sideFiles}
+          hidden={covered}
+          onReady={() => setReadyFor(viewKey)}
           branch={branch ?? (where ? "HEAD" : undefined)}
           cwd={session?.cwd}
           pane={session?.pane}
@@ -373,6 +405,7 @@ export function ChangesView({ session, active, onSent, onOpenCount }: ChangesVie
           onSent={onSent}
           onCommitted={(short) => setSaid(`Committed ${short}.`)}
         />
+        )}
       </div>
       <div className="changes-scope" hidden={scope !== "pr"}>
         <ReviewView

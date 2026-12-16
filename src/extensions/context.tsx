@@ -38,9 +38,9 @@ interface Host {
 
 /** The left column as a tab borrows it: see `useSideColumn`. */
 export interface SideColumnHost {
-  /** Asks for the column under `label`, the name its switch shows; what it returns lets go. */
+  /** Asks for the column under `label`, the heading it shows there; what it returns lets go. */
   claim: (label: string) => () => void;
-  /** Where to draw while the column shows the tab's part; null while it shows the sessions, or is hidden. */
+  /** Where to draw while the column is lent; null while the sidebar is hidden. */
   target: HTMLElement | null;
 }
 
@@ -66,9 +66,9 @@ export const useSession = (): Session | null => useContext(HostContext).session;
  * The window's left column, for a part of a tab that reads better there than
  * beside its content, such as Changes' list of files: an element to portal
  * it into while the column shows it, else null, when the tab draws it
- * itself. Only the tab with the keyboard gets the column; it shows a switch
- * between the sessions and `label`, and comes back to the tab's part each
- * time the tab takes the keyboard again. With `enabled` false, it lets go.
+ * itself. Only the tab with the keyboard gets the column, where the part
+ * goes under `label` in place of the session tree. With `enabled` false, it
+ * lets go.
  */
 export function useSideColumn(label: string, enabled = true): HTMLElement | null {
   const host = useContext(HostContext).sideColumn;

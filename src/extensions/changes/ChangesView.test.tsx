@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Session } from "../api";
@@ -12,17 +13,26 @@ import { storeComments, storedComments, storedRoles, updateRoles } from "./local
 import type { DiffBrowserViewProps } from "./DiffBrowserView";
 import type { ReviewViewProps } from "./ReviewView";
 
+/** Set to keep the mocked branch view from saying it has drawn, as while its files are still read. */
+const branchView = vi.hoisted(() => ({ hold: false, ready: () => {} }));
+
 // The two views have tests of their own; here they only say what they were given.
 vi.mock("./DiffBrowserView", () => ({
-  DiffBrowserView: ({ active, branch, showComment, threads }: DiffBrowserViewProps) => (
-    <>
-      <p>
-        by commit {active ? "active" : "idle"} on {branch ?? "nothing"}
-      </p>
-      {showComment ? <p>showing {showComment.id}</p> : null}
-      {threads ? <p>threads: {threads.map((one) => one.text).join(", ")}</p> : null}
-    </>
-  ),
+  DiffBrowserView: ({ active, branch, showComment, threads, hidden, onReady }: DiffBrowserViewProps) => {
+    useEffect(() => {
+      if (branchView.hold) branchView.ready = () => onReady?.();
+      else onReady?.();
+    }, []);
+    return (
+      <div hidden={hidden}>
+        <p>
+          by commit {active ? "active" : "idle"} on {branch ?? "nothing"}
+        </p>
+        {showComment ? <p>showing {showComment.id}</p> : null}
+        {threads ? <p>threads: {threads.map((one) => one.text).join(", ")}</p> : null}
+      </div>
+    );
+  },
 }));
 vi.mock("./ReviewView", () => ({
   ReviewView: ({ active, scope, onScope, branch }: ReviewViewProps) => (
@@ -56,6 +66,7 @@ vi.mock("../../lib/experimental", async (importOriginal) => ({
 }));
 
 beforeEach(() => {
+  branchView.hold = false;
   localStorage.clear();
   vi.mocked(useCommentsOn).mockReturnValue(true);
   vi.mocked(sendToSession).mockClear();
@@ -86,11 +97,13 @@ async function sendVia(item: string) {
 }
 
 describe("ChangesView", () => {
-  it("opens on the branch, and hands the keyboard only to the view on screen", () => {
+  it("opens on the branch, and hands the keyboard only to the view on screen", async () => {
     render(<ChangesView session={session} active />);
     expect(screen.getByRole("button", { name: "Branch", pressed: true })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "By commit" })).toBeNull();
-    expect(screen.getByText(/by commit active/)).toBeVisible();
+    // A loading screen until the session's repository is read, rather than the last one's branch.
+    expect(screen.getByText("Loading changes…")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/by commit active/)).toBeVisible());
     expect(screen.getByText("review pr idle")).not.toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Pull request" }));
@@ -105,9 +118,39 @@ describe("ChangesView", () => {
     expect(screen.getByRole("button", { name: "Branch", pressed: true })).toBeInTheDocument();
   });
 
-  it("takes no keyboard while the tab is not on top", () => {
+  it("waits behind a loading screen when the session changes, instead of drawing the last one's branch", async () => {
+    const { rerender } = render(<ChangesView session={session} active />);
+    expect(await screen.findByText(/by commit active/)).toBeInTheDocument();
+    let found: (root: string) => void = () => {};
+    vi.mocked(gitRoot).mockImplementationOnce(() => new Promise((resolve) => (found = resolve)));
+    const other = { ...session, pane: "%2", cwd: "/other", root: "/other" } as unknown as Session;
+    rerender(<ChangesView session={other} active />);
+    expect(screen.getByText("Loading changes…")).toBeInTheDocument();
+    expect(screen.queryByText(/by commit/)).toBeNull();
+    await waitFor(() => expect(gitRoot).toHaveBeenLastCalledWith("/other"));
+    await act(async () => found("/other"));
+    expect(await screen.findByText(/by commit active/)).toBeInTheDocument();
+  });
+
+  it("keeps one loading screen up after a session switch until the branch view has drawn", async () => {
+    const { rerender } = render(<ChangesView session={session} active />);
+    await waitFor(() => expect(screen.getByText(/by commit active/)).toBeVisible());
+    branchView.hold = true;
+    const other = { ...session, pane: "%2", cwd: "/other", root: "/other" } as unknown as Session;
+    vi.mocked(gitRoot).mockResolvedValueOnce("/other");
+    rerender(<ChangesView session={other} active />);
+    // Its folder read, the view loads behind the same screen rather than drawing in parts.
+    await waitFor(() => expect(gitRoot).toHaveBeenLastCalledWith("/other"));
+    expect(await screen.findByText(/by commit active/)).not.toBeVisible();
+    expect(screen.getByText("Loading changes…")).toBeVisible();
+    await act(async () => branchView.ready());
+    expect(screen.getByText(/by commit active/)).toBeVisible();
+    expect(screen.queryByText("Loading changes…")).toBeNull();
+  });
+
+  it("takes no keyboard while the tab is not on top", async () => {
     render(<ChangesView session={session} active={false} />);
-    expect(screen.getByText(/by commit idle/)).toBeInTheDocument();
+    expect(await screen.findByText(/by commit idle/)).toBeInTheDocument();
   });
 
   it("shows another branch in every view once it is picked, until the session changes", async () => {

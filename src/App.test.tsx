@@ -1162,7 +1162,7 @@ describe("App", () => {
     }
   });
 
-  it("lends the left column to the tab on top, with a switch back to the sessions", async () => {
+  it("lends the left column to the tab on top, in place of the session tree", async () => {
     function Lister() {
       const column = useSideColumn("Files");
       return column ? createPortal(<p>listed in the column</p>, column) : <p>listed in the tab</p>;
@@ -1171,21 +1171,17 @@ describe("App", () => {
     try {
       render(<App />);
       const sidebar = screen.getByLabelText("Workspaces");
-      expect(within(sidebar).queryByRole("group", { name: "Left column" })).toBeNull();
+      expect(within(sidebar).queryByRole("heading", { name: "Files" })).toBeNull();
 
       fireEvent.click(await screen.findByRole("tab", { name: "Lister" }));
       expect(await within(sidebar).findByText("listed in the column")).toBeInTheDocument();
-      expect(within(sidebar).getByRole("button", { name: "Files" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(sidebar).getByRole("heading", { name: "Files" })).toBeInTheDocument();
       expect(within(sidebar).getByRole("region", { name: "Running sessions", hidden: true })).not.toBeVisible();
-
-      // Back to the sessions: the tab draws its part itself.
-      fireEvent.click(within(sidebar).getByRole("button", { name: "Sessions" }));
-      expect(await screen.findByText("listed in the tab")).toBeInTheDocument();
-      expect(within(sidebar).getByRole("region", { name: "Running sessions" })).toBeVisible();
 
       // Another tab on top lets go; coming back lends it again.
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
-      await waitFor(() => expect(within(sidebar).queryByRole("group", { name: "Left column" })).toBeNull());
+      await waitFor(() => expect(within(sidebar).queryByRole("heading", { name: "Files" })).toBeNull());
+      expect(within(sidebar).getByRole("region", { name: "Running sessions" })).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: "Lister" }));
       expect(await within(sidebar).findByText("listed in the column")).toBeInTheDocument();
 
@@ -1682,9 +1678,8 @@ describe("App", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Default/ }));
 
     expect(screen.getByTestId("changes")).toBeVisible();
-    // Behind Changes' files in the left column, a switch away.
+    // Behind Changes' files in the left column, back with any other tab.
     expect(screen.getByRole("region", { name: "Running sessions", hidden: true })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sessions" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("keeps the changes view around behind the terminal", async () => {
