@@ -681,7 +681,9 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
    * Removes one worktree for the cleanup dialog, whose list has already said
    * what goes with it, so nothing more is asked: its sessions end, its folder
    * goes whatever is in it (or git forgets it, with the folder already gone),
-   * and its branch too with `dropBranch`, else only the merged one Roer made.
+   * and the branch Roer made for it too: with `dropBranch` whatever it holds,
+   * else only once merged. A branch Roer did not make (one of yours, or
+   * `develop`, checked out in it) always stays.
    * The lists are read again once the whole cleanup is done (`finishCleanup`).
    */
   const removeForCleanup = async (projectPath: string, worktree: Worktree, dropBranch: boolean) => {
@@ -689,7 +691,8 @@ export function useSessionBrowser({ activePane, token, onOpen }: UseSessionBrows
     for (const session of sessions.filter((one) => within(one.cwd, worktree.path))) await killSession(session.pane);
     const removal = worktree.missing ? await forgetWorktree(main, worktree.path) : await removeWorktree(worktree.path, true);
     if (removal.kind !== "removed") throw new Error(`${worktree.branch ?? worktree.commit} could not be removed.`);
-    const leftover = removal.unmergedBranch ?? (removal.deletedBranch ? null : worktree.branch);
+    // Only ever the branch Roer made: `remove` says it kept one only when Roer made it.
+    const leftover = removal.unmergedBranch;
     if (dropBranch && leftover) {
       await deleteWorktreeBranch(main, leftover);
       return { deletedBranch: leftover, keptBranch: null };

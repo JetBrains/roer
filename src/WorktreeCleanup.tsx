@@ -136,7 +136,8 @@ export function WorktreeCleanup({
   const clean = removable.filter((row) => row.clean);
   const lostFiles = picked.filter((row) => (row.state?.changed ?? 0) > 0);
   const ending = picked.reduce((sum, row) => sum + row.sessions, 0);
-  const unmerged = picked.filter((row) => row.unmerged);
+  // Only the branches Roer made are deleted, so only theirs can lose commits.
+  const unmerged = picked.filter((row) => row.unmerged && row.worktree.base !== null);
 
   const select = (paths: string[]) => setChosen(new Set(paths));
   const toggle = (path: string, on: boolean) =>
@@ -210,7 +211,8 @@ export function WorktreeCleanup({
         <h2 id="worktree-cleanup-title">Clean up {projectName}'s worktrees</h2>
         <p>
           Removing a worktree deletes its folder. Its branch stays, so it can be opened again, unless
-          it is a merged one Roer made{dropBranches ? " or you delete branches too" : ""}.
+          it is a merged one Roer made{dropBranches ? ", or any Roer made, as you asked" : ""}. Branches Roer did not
+          make always stay.
         </p>
 
         {!states ? (
@@ -283,7 +285,7 @@ export function WorktreeCleanup({
                 <label className="setup-option">
                   <input type="checkbox" checked={dropBranches} disabled={running} onChange={(event) => setDropBranches(event.target.checked)} />
                   <span>
-                    Delete their branches too
+                    Also delete the branches Roer made for them
                     {dropBranches && unmerged.length > 0 ? (
                       <span className="setup-error">
                         {plural(unmerged.length, "branch has", "branches have")} commits found on no other branch, lost with it.
