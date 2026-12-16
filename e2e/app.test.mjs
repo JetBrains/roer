@@ -110,9 +110,10 @@ test("roer app hands a terminal's session to the app", async () => {
 
 test("Changes shows the project's local edits", async () => {
   await app.tab("Changes");
-  // Each file by hand: which one opens first differs between platforms.
+  // Each file by hand: which one opens first differs between platforms. The
+  // list is in the left column while Changes has it, beside the diff if not.
   for (const [file, line] of [["README.md", "An e2e change."], ["notes.txt", "not committed yet"]]) {
-    await (await app.find(".branch-diff button.file .name", file)).click();
+    await (await app.find(".sidebar .side-files button.file .name, .branch-diff button.file .name", file)).click();
     await app.pause();
     await app.waitForText(line, ".branch-diff");
   }
