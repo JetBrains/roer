@@ -592,6 +592,17 @@ describe("the session tree", () => {
     });
     expect(forgetWorktree).toHaveBeenCalledWith("/work/roer", gone.path);
     expect(confirmAction).not.toHaveBeenCalled();
+
+    // A branch Roer did not make stays, even when told to delete branches: `develop`, say, checked out in it.
+    vi.mocked(removeWorktree).mockResolvedValue({ kind: "removed", deletedBranch: null, unmergedBranch: null });
+    vi.mocked(deleteWorktreeBranch).mockClear();
+    const theirs = { ...linked, path: "/work/wt/develop", branch: "develop", base: null };
+    let left: unknown;
+    await act(async () => {
+      left = await result.current.removeForCleanup("/work/roer", theirs, true);
+    });
+    expect(left).toEqual({ deletedBranch: null, keptBranch: null });
+    expect(deleteWorktreeBranch).not.toHaveBeenCalled();
   });
 
   it("removes nothing when the first question is declined", async () => {

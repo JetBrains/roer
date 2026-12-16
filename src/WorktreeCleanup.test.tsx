@@ -35,7 +35,8 @@ const stale = wt("stale");
 const fresh = wt("fresh");
 const dirty = wt("dirty");
 const busy = wt("busy");
-const gone = wt("gone", { missing: true });
+// A branch that was already there, only checked out: not Roer's to delete.
+const gone = wt("gone", { missing: true, base: null });
 const locked = wt("locked", { locked: true });
 const all = [main, merged, stale, fresh, dirty, busy, gone, locked];
 
@@ -117,9 +118,10 @@ describe("the worktree cleanup", () => {
     expect(screen.getByText(/1 worktree has uncommitted files, lost with it/)).toBeInTheDocument();
     expect(screen.getByText(/2 sessions running in them end/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /Delete their branches too/ }));
-    // Stale's and gone's commits are nowhere else; merged and landed ones do not count.
-    expect(screen.getByText(/2 branches have commits found on no other branch/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Also delete the branches Roer made/ }));
+    // Stale's commits are nowhere else; merged and landed ones do not count, nor gone's branch, which Roer
+    // did not make and so never deletes.
+    expect(screen.getByText(/1 branch has commits found on no other branch/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "None" }));
     expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
@@ -156,7 +158,7 @@ describe("the worktree cleanup", () => {
     await screen.findByRole("checkbox", { name: "merged" });
     fireEvent.click(screen.getByRole("button", { name: "None" }));
     fireEvent.click(box("fresh"));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Delete their branches too/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Also delete the branches Roer made/ }));
     fireEvent.click(screen.getByRole("button", { name: "Remove 1 worktree" }));
     await waitFor(() => expect(onRemove).toHaveBeenCalledWith(fresh, true));
 
