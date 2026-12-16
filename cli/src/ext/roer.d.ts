@@ -254,7 +254,7 @@ declare module "roer" {
   export function useShowSession(): ((pane: string) => void) | null;
   /** The window's left column, for a part of the tab that reads better there, such as a list of files: an element
    * to `createPortal` it into while the column shows it, else null, when the tab draws it itself. Only the tab with
-   * the keyboard gets it; the column shows a switch between the sessions and `label`. `enabled` false lets go. */
+   * the keyboard gets it, under `label`, in place of the session tree. `enabled` false lets go. */
   export function useSideColumn(label: string, enabled?: boolean): HTMLElement | null;
 
   // ---------------------------------------------------------------- server.ts

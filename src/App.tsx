@@ -499,21 +499,19 @@ export function App() {
     window.addEventListener("blur", handleUp);
   };
   // The left column, lent to the tab with the keyboard when it asks
-  // (`useSideColumn`): Changes' files, say. A switch above it goes back to
-  // the sessions; a new claim, the tab taking the keyboard again, shows the
-  // tab's part again.
+  // (`useSideColumn`): Changes' files, say. The tab's session selector, top
+  // right, is the way to another session meanwhile; the tree comes back with
+  // any other tab.
   const [sideClaim, setSideClaim] = useState<{ label: string; id: number } | null>(null);
-  const [sideShown, setSideShown] = useState<"sessions" | "tab">("tab");
   const [sideSlot, setSideSlot] = useState<HTMLDivElement | null>(null);
   const sideClaims = useRef(0);
   const claimSide = useCallback((label: string) => {
     const id = ++sideClaims.current;
     setSideClaim({ label, id });
-    setSideShown("tab");
     // Only its own: a claim made since, by another tab, stays.
     return () => setSideClaim((current) => (current?.id === id ? null : current));
   }, []);
-  const sideLent = sideClaim !== null && sideShown === "tab" && !sidebarCollapsed;
+  const sideLent = sideClaim !== null && !sidebarCollapsed;
   const sideColumn = useMemo(() => ({ claim: claimSide, target: sideLent ? sideSlot : null }), [claimSide, sideLent, sideSlot]);
   const [themeChoice, setThemeChoice] = useThemeChoice();
   const [notificationsOn, setNotificationsOn] = useNotificationsOn();
@@ -1456,8 +1454,6 @@ export function App() {
     token: target,
     onOpen: show,
   });
-  // What waits on you while the left column shows a tab's part: counted on its Sessions switch.
-  const waitingCount = browser.allSessions.filter((one) => browser.waiting.has(one.pane)).length;
 
   // Cmd+T (Ctrl+Shift+T off macOS) for a new session, the same key a browser binds to a new tab. Read
   // through a ref for the same reason as Go to File: the listener is
@@ -2201,31 +2197,7 @@ export function App() {
           handleRenameProject={browser.handleRenameProject}
           handleDeleteProject={browser.handleDeleteProject}
         >
-          {sideClaim ? (
-            <div className="seg side-switch" role="group" aria-label="Left column">
-              <button
-                type="button"
-                className={sideLent ? undefined : "on"}
-                aria-pressed={!sideLent}
-                onClick={() => setSideShown("sessions")}
-              >
-                Sessions
-                {sideLent && waitingCount > 0 ? (
-                  <span className="side-switch-count" title={`${waitingCount} waiting on you`}>
-                    {waitingCount}
-                  </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                className={sideLent ? "on" : undefined}
-                aria-pressed={sideLent}
-                onClick={() => setSideShown("tab")}
-              >
-                {sideClaim.label}
-              </button>
-            </div>
-          ) : null}
+          {sideLent ? <h3 className="side-label">{sideClaim.label}</h3> : null}
           {/* Where the tab draws its part; always there, so the tab has it the moment it is shown. */}
           <div className="side-slot" ref={setSideSlot} hidden={!sideLent} />
           <div className="side-sessions" hidden={sideLent}>

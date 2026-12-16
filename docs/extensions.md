@@ -187,11 +187,9 @@ useSideColumn(label: string, enabled?: boolean): HTMLElement | null; // the wind
 ```
 
 `useSideColumn` is how Changes puts its files where the sessions are, so the
-diff gets the width. The column shows a switch between the sessions and
-`label`, with a count of sessions waiting on you; the tab gets the element
-only while the column shows its part, and gets null (draw it in the tab) when
-the person switches back, the sidebar is hidden, or another tab has the
-keyboard. `DiffPane` takes the element as `treeTarget`.
+diff gets the width. `label` heads the part in the column, in place of the
+session tree, which comes back with any other tab; the tab gets null (draw it
+in the tab) while the sidebar is hidden or another tab has the keyboard. `DiffPane` takes the element as `treeTarget`.
 
 The rule from `App.tsx` still holds: state from one session must never act on
 another. When the session changes, Roer remounts a tab's component (`key` is

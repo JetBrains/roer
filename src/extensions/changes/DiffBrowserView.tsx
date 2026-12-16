@@ -30,7 +30,7 @@ import {
   type Thread,
   isSavedCopy,
 } from "roer";
-import type { NewNote, NoteAnswer } from "roer/ui";
+import { EmptyState, type NewNote, type NoteAnswer } from "roer/ui";
 
 import { CommitBox } from "./CommitBox";
 import { ReviewMenu } from "./ReviewMenu";
@@ -88,6 +88,11 @@ export interface DiffBrowserViewProps {
   onSent?: () => void;
   /** The local changes were committed; the new commit's short hash. */
   onCommitted?: (short: string) => void;
+  /** Called once the view first has something whole to draw: the branch's commits and the files of the slot on
+   * screen, or what went wrong. The tab keeps a loading screen up until then, rather than each part popping in. */
+  onReady?: () => void;
+  /** Kept mounted, loading, but not drawn: behind the tab's loading screen. */
+  hidden?: boolean;
 }
 
 function when(seconds: number): string {
@@ -135,6 +140,8 @@ export function DiffBrowserView({
   showComment,
   onSent,
   onCommitted,
+  onReady,
+  hidden,
 }: DiffBrowserViewProps) {
   const [root, setRoot] = useState<string | null>(null);
   // Discovery found no repository at all, which has nothing to diff: said so
@@ -464,6 +471,15 @@ export function DiffBrowserView({
 
   const files = isAll ? wholeChanges : isLocalSelected ? localChanges?.files ?? null : commitFiles;
 
+  // Whole once the commits are read and the slot on screen has its files, or there is nothing, or an error to say.
+  const slotError = isAll ? wholeError : isLocalSelected ? localError : commitFilesError;
+  const ready = notRepo || !!commitsError || (commits !== null && (count === 0 || files !== null || !!slotError));
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
+  useEffect(() => {
+    if (ready) onReadyRef.current?.();
+  }, [ready]);
+
   // The threads of the slot on screen, as the comments are: a commit's on that commit, the rest on the code as it is.
   const slotThreads = useMemo(
     () =>
@@ -666,7 +682,7 @@ export function DiffBrowserView({
 
   if (notRepo) {
     return (
-      <div className="branch-diff" aria-label="Changes">
+      <div className="branch-diff" aria-label="Changes" hidden={hidden}>
         <p className="muted pad">This session's folder is not a git repository, so it has no changes to show.</p>
       </div>
     );
@@ -748,10 +764,13 @@ export function DiffBrowserView({
   );
 
   return (
-    <div className="branch-diff" aria-label="Changes">
+    <div className="branch-diff" aria-label="Changes" hidden={hidden}>
       {toolbar === undefined ? controls : toolbar && active ? createPortal(controls, toolbar) : null}
 
       {commitsError ? <p className="error">{commitsError}</p> : null}
+
+      {/* Until the branch's commits are read: a loading screen, not a blank stage. */}
+      {!commits && !commitsError ? <EmptyState variant="loading" text="Loading changes…" /> : null}
 
       {commits && commits.length === 0 ? (
         <p className="muted pad">
