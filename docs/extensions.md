@@ -188,7 +188,7 @@ useSideColumn(label: string, enabled?: boolean): HTMLElement | null; // the wind
 
 `useSideColumn` is how Changes puts its files where the sessions are, so the
 diff gets the width. `label` heads the part in the column, in place of the
-session tree, which comes back with any other tab; the tab gets null (draw it
+session tree and the Workspace picker above it, which come back with any other tab; the tab gets null (draw it
 in the tab) while the sidebar is hidden or another tab has the keyboard. `DiffPane` takes the element as `treeTarget`.
 
 The rule from `App.tsx` still holds: state from one session must never act on

@@ -1177,11 +1177,14 @@ describe("App", () => {
       expect(await within(sidebar).findByText("listed in the column")).toBeInTheDocument();
       expect(within(sidebar).getByRole("heading", { name: "Files" })).toBeInTheDocument();
       expect(within(sidebar).getByRole("region", { name: "Running sessions", hidden: true })).not.toBeVisible();
+      // The Workspace picker only picks what the tree shows, and the tree is gone.
+      expect(within(sidebar).queryByRole("button", { name: "Switch Workspace or Project" })).toBeNull();
 
       // Another tab on top lets go; coming back lends it again.
       fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
       await waitFor(() => expect(within(sidebar).queryByRole("heading", { name: "Files" })).toBeNull());
       expect(within(sidebar).getByRole("region", { name: "Running sessions" })).toBeVisible();
+      expect(within(sidebar).getByRole("button", { name: "Switch Workspace or Project" })).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: "Lister" }));
       expect(await within(sidebar).findByText("listed in the column")).toBeInTheDocument();
 
@@ -1671,15 +1674,17 @@ describe("App", () => {
     await teleport();
     await emit({ kind: "output", data: "aGk=" });
 
+    // While Changes has the left column there is no tree to pick for, and so no picker.
     fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
     await screen.findByTestId("changes");
+    expect(screen.queryByRole("button", { name: "Switch Workspace or Project" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Switch Workspace or Project" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Switch Workspace or Project" }));
     fireEvent.click(await screen.findByRole("button", { name: /Default/ }));
 
-    expect(screen.getByTestId("changes")).toBeVisible();
-    // Behind Changes' files in the left column, back with any other tab.
-    expect(screen.getByRole("region", { name: "Running sessions", hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "Running sessions" })).toBeVisible();
   });
 
   it("keeps the changes view around behind the terminal", async () => {
