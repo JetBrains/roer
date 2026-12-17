@@ -2178,6 +2178,7 @@ export function App() {
       </div>
       <main className="shell" aria-label="Roer session">
         <WorkspaceSidebar
+          picker={!sideLent}
           collapsed={sidebarCollapsed}
           width={sidebarWidth}
           resizing={sidebarResizing}

@@ -32,6 +32,9 @@ export type WorkspaceSidebarProps = Pick<
   resizing?: boolean;
   /** What goes below the picker: the tree of running sessions. */
   children?: ReactNode;
+  /** Off while a tab has the column (`useSideColumn`): the picker only chooses which sessions the tree shows,
+   * and the tree is not shown then. */
+  picker?: boolean;
 };
 
 /**
@@ -61,6 +64,7 @@ export function WorkspaceSidebar({
   width,
   resizing = false,
   children,
+  picker = true,
 }: WorkspaceSidebarProps) {
   const [tab, setTab] = useState<"workspaces" | "projects">("workspaces");
   const [picking, setPicking] = useState(false);
@@ -83,6 +87,7 @@ export function WorkspaceSidebar({
         <h1>Roer</h1>
       </header>
 
+      {picker ? (
       <button
         type="button"
         className={picking ? "scope-picker open" : "scope-picker"}
@@ -99,8 +104,9 @@ export function WorkspaceSidebar({
         <strong>{selectedName}</strong>
         <span className="muted">{selectedKind}</span>
       </button>
+      ) : null}
 
-      {picking ? (
+      {picker && picking ? (
         <div className="scope-panel">
           <div className="workspace-tabs" role="tablist" aria-label="Sidebar">
             <button
@@ -161,7 +167,7 @@ export function WorkspaceSidebar({
 
       {/* Before any project, the way to the first, where the sessions
         will be once there is one. */}
-      {status?.available && workspaces.length > 0 && projects.length === 0 && !picking ? (
+      {status?.available && workspaces.length > 0 && projects.length === 0 && picker && !picking ? (
         <button
           type="button"
           className="primary first-project-side"
