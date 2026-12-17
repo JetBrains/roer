@@ -866,8 +866,43 @@ button.tab[aria-disabled="true"] {
 }
 
 /* While a tab borrows the column: its part's heading. */
+.sidebar .side-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.sidebar .side-waiting {
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--roer-warn) 18%, transparent);
+  color: var(--roer-fg);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar .side-waiting.needs {
+  background: var(--roer-warn);
+  color: var(--roer-bg);
+  font-weight: 600;
+}
+
+.sidebar .side-waiting:hover {
+  filter: brightness(1.08);
+}
+
+.side-waiting-where {
+  margin-left: auto;
+  padding-left: 12px;
+}
+
 .sidebar .side-label {
-  margin: 4px 0 4px;
+  margin: 0;
   color: var(--roer-muted);
   font-size: 11px;
   font-weight: 600;

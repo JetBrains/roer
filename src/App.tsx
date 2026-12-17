@@ -53,6 +53,7 @@ import { AddProjectDialog } from "./AddProjectDialog";
 import { FirstProject } from "./FirstProject";
 import { FolderReposDialog } from "./FolderReposDialog";
 import { WorktreeCleanup } from "./WorktreeCleanup";
+import { SideHeader } from "./SideHeader";
 import { NewSessionPicker } from "./NewSessionPicker";
 import { SessionTree } from "./SessionTree";
 import {
@@ -2198,7 +2199,14 @@ export function App() {
           handleRenameProject={browser.handleRenameProject}
           handleDeleteProject={browser.handleDeleteProject}
         >
-          {sideLent ? <h3 className="side-label">{sideClaim.label}</h3> : null}
+          {sideLent ? (
+            <SideHeader
+              label={sideClaim.label}
+              sessions={browser.allSessions}
+              waiting={browser.waiting}
+              onOpen={(live) => show(attachRequest(live))}
+            />
+          ) : null}
           {/* Where the tab draws its part; always there, so the tab has it the moment it is shown. */}
           <div className="side-slot" ref={setSideSlot} hidden={!sideLent} />
           <div className="side-sessions" hidden={sideLent}>

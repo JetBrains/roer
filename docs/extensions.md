@@ -190,6 +190,11 @@ useSideColumn(label: string, enabled?: boolean): HTMLElement | null; // the wind
 diff gets the width. `label` heads the part in the column, in place of the
 session tree and the Workspace picker above it, which come back with any other tab; the tab gets null (draw it
 in the tab) while the sidebar is hidden or another tab has the keyboard. `DiffPane` takes the element as `treeTarget`.
+The heading also counts the sessions waiting on the person, the tree being out
+of sight; clicking it opens the session in its terminal (several: a menu).
+Claim the column only for a list the tab's main view is the detail of, never
+for content of its own, so the column always reads as "the list for what is
+on the stage".
 
 The rule from `App.tsx` still holds: state from one session must never act on
 another. When the session changes, Roer remounts a tab's component (`key` is
