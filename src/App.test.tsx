@@ -181,6 +181,8 @@ vi.mock("./lib/pty", () => ({
   closePty: vi.fn(async () => undefined),
   decodeOutput: vi.fn(() => new Uint8Array([0x68, 0x69])),
   listSessions: vi.fn(async () => []),
+  // No key has answered a waiting session in these tests.
+  keyedSince: vi.fn(() => false),
   listPastSessions: vi.fn(async () => []),
   listClaudeSessions: vi.fn(async () => []),
   searchClaudeSessions: vi.fn(async () => []),
@@ -1664,6 +1666,27 @@ describe("App", () => {
     // session to whoever asks for it next.
     expect(screen.getByTestId("terminal")).toBeInTheDocument();
     expect(closePty).not.toHaveBeenCalled();
+  });
+
+  it("says what waits on you above a tab's part of the left column, and opens it in its terminal", async () => {
+    function Lister() {
+      const column = useSideColumn("Files");
+      return column ? createPortal(<p>listed in the column</p>, column) : <p>listed in the tab</p>;
+    }
+    vi.mocked(listSessions).mockResolvedValue([
+      { id: "9", session: "ask-9", pane: "%9", attached: false, cwd: "/Users/test", command: "claude", agent: "claude", title: "Asking one", state: "waiting", since: Date.now(), activity: 0 },
+    ]);
+    registry.load("lister", defineExtension((roer) => void roer.stage.registerTab({ id: "main", title: "Lister", component: Lister, needsSession: false })));
+    try {
+      render(<App />);
+      fireEvent.click(await screen.findByRole("tab", { name: "Lister" }));
+      const sidebar = within(screen.getByLabelText("Workspaces"));
+      fireEvent.click(await sidebar.findByRole("button", { name: /1 (waiting|needs you)/ }));
+      await waitFor(() => expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true"));
+      expect(sidebar.queryByRole("heading", { name: "Files" })).toBeNull();
+    } finally {
+      registry.unload("lister");
+    }
   });
 
   it("leaves the stage alone when a Workspace is picked, its sessions being in the sidebar", async () => {
